@@ -13,7 +13,7 @@
 - **所有请求直连华为云**，不使用系统代理或第三方转发。
 - opencode 自己的后台 service 与本代理是两件事：可以独立停用 opencode daemon，同时保留本代理的 systemd 服务。
 
-当前版本：`1.2.1`。最近一次发布：`v1.2.1`。
+当前版本：`1.2.2`。最近一次发布：`v1.2.2`。
 
 ## 2. 技术栈与硬约束
 
@@ -39,7 +39,7 @@
 | `src/transport-security.ts` | 可选 SM4-GCM 传输加密：P-256 密钥交换、请求加密、SSE 逐帧解密、明文回退 |
 | `src/credentials.ts` | 凭据解析顺序和掩码 |
 | `src/config.ts` | 端点、端口、模型目录接口、默认参数、日志 |
-| `src/builtin-models.ts` | 12 个内置模型的完整静态快照 |
+| `src/builtin-models.ts` | 9 个内置模型的完整静态快照（2026-12-02） |
 | `src/models.ts` | 实时模型、快照、旧快照补全、用户模型合并 |
 | `src/vision-routing.ts` | 文本模型遇新图片的视觉回落 |
 | `src/http.ts` / `src/network-error.ts` | 直连 fetch、DNS/连接/超时/TLS 错误提示 |
@@ -179,7 +179,7 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 ## 10. 模型目录
 
-- 内置 12 个模型，保留全部上游字段，包括 `model_desc`、`model_category`、`model_sku`、`provider`、`channel_source`、`credit`、`time_slots`、`intervals` 等。
+- 内置 9 个模型，保留全部上游字段，包括 `model_desc`、`model_category`、`model_sku`、`provider`、`channel_source`、`credit`、`time_slots`、`intervals` 等。
 - 优先实时 `/v1/model/builtin`，失败时使用静态目录和快照。
 - 实时请求必须带签名头 `Agent-Type: PromptCenter` 和 `X-Language: zh-cn`，否则上游返回
   `TM.00001001 请求头Agent-Type为空`（26.11.21 起实测）。
@@ -240,7 +240,10 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 - 行为变化同步更新 `README.md` 和 `DESIGN.md`，测试数量保持准确。
 - 常规发布流程：文档 → typecheck/test/build → commit → annotated tag → push main/tag → GitHub release。
 - 重发同一版本只在用户明确要求时进行；不要擅自 force push 或移动 tag。
-- 当前 `v1.2.1` 将上游模型级限流（`ModelArts.81101/81114`）归一化为可重试的
+- 当前 `v1.2.2` 同步 2026-12-02 上游模型目录：内置模型 12 → 9（`deepseek-v4.1-flash`、
+  `openpangu-2.0-flash`、`openpangu-2.0-pro` 下架），并更新 DeepSeek-V4.1-Flash-1017 与
+  智速模式的缓存价格/描述。CLI 仍为最新 26.11.21，协议无变化。
+- `v1.2.1` 将上游模型级限流（`ModelArts.81101/81114`）归一化为可重试的
   `429 codearts_upstream_rate_limit`（带 `Retry-After`）。
 - `v1.2.0` 新增可选 SM4-GCM 传输加密（`CODEARTS_TRANSPORT_ENCRYPT=1`，默认关闭）：
   P-256 密钥交换、base64 密文请求 + 重新签名、SSE 逐帧解密、明文自动回退。1.1.2 对齐

@@ -220,13 +220,10 @@ claude
 | 模型 | 显示名 | context | output | 图片输入 |
 | --- | --- | ---: | ---: | :---: |
 | `GLM-5.2` | GLM-5.2 | 202,752 | 65,536 | |
-| `openpangu-2.0-flash` | OpenPangu-2.0-Flash | 524,288 | 65,535 | |
-| `openpangu-2.0-pro` | OpenPangu-2.0-Pro | 524,288 | 65,535 | |
 | `openpangu-2.1-pro` | OpenPangu-2.1-Pro | 524,288 | 65,535 | |
 | `glm-5.3` | GLM-5.3 | 1,048,576 | 65,536 | |
 | `glm-5.3-flash` | GLM-5.3-Flash | 1,048,576 | 65,536 | ✓ |
 | `glm-5.2-sft-harmony` | GLM-5.2-ArkTS-SPARK | 202,752 | 65,535 | |
-| `deepseek-v4.1-flash` | DeepSeek-V4.1-Flash | 1,048,576 | 65,536 | ✓ |
 | `deepseek-v4.1-flash-1017` | DeepSeek-V4.1-Flash-1017 | 1,048,576 | 65,536 | ✓ |
 | `kimi-k3` | Kimi-K3 | 1,048,576 | 65,536 | ✓ |
 | `kimi-k3.1-pro` | Kimi-K3.1-Pro | 1,048,576 | 65,536 | ✓ |
@@ -245,7 +242,7 @@ claude
 - 写入 `models.json` 快照；
 - 出现在 `npm run print-provider` 生成的 provider 配置里。
 
-静态冷启动目录 `src/builtin-models.ts` 也是同一份完整快照（12 个模型）。
+静态冷启动目录 `src/builtin-models.ts` 也是同一份完整快照（9 个模型，2026-12-02）。
 
 **视觉回落**：文本模型收到新图片时自动转发到 `CODEARTS_VISION_MODEL`（默认
 `glm-5.3-flash`）；历史图片会被替换为文本占位符，避免后续文本轮次报错。
@@ -371,7 +368,7 @@ CLI 26.11.21 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM 
 | `ENCRYPT_REPLAY_DETECTED` | 同一 `keyId` + 同一密文被重复发送；每次请求必须生成新 iv/timestamp |
 | `400 codearts_context_limit` | 提示词超过模型上下文，缩短后重试 |
 | 端口 17228 被占用 | 若占用者也是本代理会直接复用；否则用 `CODEARTS_PROXY_PORT` 换端口 |
-| 模型列表为空 | 先 `curl 127.0.0.1:17228/models`；无实时列表时用静态 12 个模型兜底 |
+| 模型列表为空 | 先 `curl 127.0.0.1:17228/models`；无实时列表时用静态 9 个模型兜底 |
 | 想看详细日志 | `export CODEARTS_LOG_LEVEL=debug`，然后重启代理/opencode |
 
 ## 说明与限制
@@ -387,6 +384,9 @@ CLI 26.11.21 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM 
 
 ## 版本记录
 
+- **1.2.2**：同步 2026-12-02 上游模型目录：内置模型由 12 个调整为 9 个（`deepseek-v4.1-flash`、
+  `openpangu-2.0-flash`、`openpangu-2.0-pro` 已下架），更新 DeepSeek-V4.1-Flash-1017 与
+  智速模式的缓存价格/描述；静态快照、文档与模型表格同步。CLI 仍为最新 26.11.21，协议无变化。
 - **1.2.1**：上游模型级限流（`ModelArts.81101/81114`，如 TPM/RPM）归一化为
   `429 codearts_upstream_rate_limit` 并带 `Retry-After`，客户端可识别为可重试；测试更新至 117 项。
 - **1.2.0**：新增可选 SM4-GCM 传输加密（`CODEARTS_TRANSPORT_ENCRYPT=1`）：P-256 密钥交换、

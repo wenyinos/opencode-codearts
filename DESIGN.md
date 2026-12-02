@@ -375,7 +375,7 @@ scripts/
 
 真实环境冒烟（单测之外）：
 
-- `GET /v1/model/builtin` → 200，12 个模型；
+- `GET /v1/model/builtin` → 200，9 个模型；
 - `GET /models/GLM-5.2` → 含 `model_desc`、`model_category`、`credit`、`time_slots`、
   `upstream` 等全部字段；
 - OpenAI chat（`stream:false` / `stream:true`）→ 200，SSE 正常；

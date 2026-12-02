@@ -2,7 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { ModelInfo } from "./config.js"
+import { CATALOG, type ModelInfo } from "./config.js"
 import { persistModels } from "./models.js"
 import { applyConfigHook, proxyBaseUrl } from "./plugin.js"
 
@@ -28,7 +28,9 @@ describe("applyConfigHook", () => {
     expect(options.baseURL).toBe("http://127.0.0.1:17228/v2")
 
     const models = provider.models as Record<string, ModelInfo>
-    expect(Object.keys(models)).toHaveLength(12)
+    // The static snapshot tracks the live catalogue; assert against it rather
+    // than a hard-coded count so upstream model changes do not break the test.
+    expect(Object.keys(models)).toHaveLength(Object.keys(CATALOG).length)
     expect(models["GLM-5.2"].limit).toEqual({ context: 202752, output: 65536 })
   })
 
