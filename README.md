@@ -309,11 +309,11 @@ CodeArts 每个账号**最多 3 个并发会话**，第 4 个会被上游直接�
 
 ### 风控与追踪头
 
-代理按 CodeArts CLI 26.11.21 的实际请求补齐并签名以下头，避免上游把代理请求视为匿名客户端：
+代理按 CodeArts CLI 26.11.33 的实际请求补齐并签名以下头，避免上游把代理请求视为匿名客户端：
 
 - 追踪：`x-ot-trace-id`、`x-ot-span-id`、`x-snap-traceid`
 - 会话：`x-ot-session-id`、`x-ot-parent-session-id`、`user-session-id`、`x-session-affinity`
-- 客户端：`x-ot-client-type: CLI`、`x-ot-client-version: 26.11.21`、`x-ot-function: agent-tui`、`client-ip`
+- 客户端：`x-ot-client-type: CLI`、`x-ot-client-version: 26.11.33`、`x-ot-function: agent-tui`、`client-ip`
 - 插件/IDE：`plugin-name`、`plugin-version`、`ide-name`、`ide-version`
 - 请求：`user-msg-id`、`x-message-id`、`created-time`、`model-id`、`model-name`、
   `x-language: zh-cn`、`x-remote-origin-url`
@@ -324,7 +324,7 @@ CodeArts 每个账号**最多 3 个并发会话**，第 4 个会被上游直接�
 
 ### 传输加密（可选）
 
-CLI 26.11.21 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM 传输加密。
+CLI 26.11.33 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM 传输加密。
 代理实现了同一套协议，由 `CODEARTS_TRANSPORT_ENCRYPT=1` 开启（**默认关闭**）：
 
 1. `POST /api/v1/security/key-exchange` 协商会话密钥（ECDH P-256 → SHA-256 取前 16 字节）。
@@ -384,6 +384,9 @@ CLI 26.11.21 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM 
 
 ## 版本记录
 
+- **1.2.3**：同步 CodeArts CLI 26.11.33（`x-ot-client-version` / `plugin-version`），
+  头部集合、SM4-GCM 加密协议与 9 个模型目录均无变化。记录 `/tmp` 与 `$HOME` 跨设备
+  导致升级 `EXDEV` 的规避方式（wrapper 内 `TMPDIR`）。
 - **1.2.2**：同步 2026-12-02 上游模型目录：内置模型由 12 个调整为 9 个（`deepseek-v4.1-flash`、
   `openpangu-2.0-flash`、`openpangu-2.0-pro` 已下架），更新 DeepSeek-V4.1-Flash-1017 与
   智速模式的缓存价格/描述；静态快照、文档与模型表格同步。CLI 仍为最新 26.11.21，协议无变化。

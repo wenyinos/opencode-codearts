@@ -13,7 +13,7 @@
 - **所有请求直连华为云**，不使用系统代理或第三方转发。
 - opencode 自己的后台 service 与本代理是两件事：可以独立停用 opencode daemon，同时保留本代理的 systemd 服务。
 
-当前版本：`1.2.2`。最近一次发布：`v1.2.2`。
+当前版本：`1.2.3`。最近一次发布：`v1.2.3`。
 
 ## 2. 技术栈与硬约束
 
@@ -128,7 +128,7 @@ npm run login
      （base64 文本），用密文重新签名且只签基础头；失败自动回退明文。
 10. 补齐 CodeArts CLI 风控/追踪头：`x-ot-trace-id`、`x-ot-span-id`、`x-snap-traceid`、
     `x-ot-session-id`、`x-ot-parent-session-id`、`user-session-id`、`x-session-affinity`、
-    `x-ot-function: agent-tui`、`x-ot-client-type: CLI`、`x-ot-client-version: 26.11.21`、
+    `x-ot-function: agent-tui`、`x-ot-client-type: CLI`、`x-ot-client-version: 26.11.33`、
     `plugin-name/version`、`ide-name/version`、`x-language`、`x-remote-origin-url`、`client-ip`、
     `user-msg-id`、`x-message-id`、`created-time`、`model-id`、`model-name`（非 ASCII 名做
     百分号编码，和 CLI 一致）。
@@ -240,7 +240,8 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 - 行为变化同步更新 `README.md` 和 `DESIGN.md`，测试数量保持准确。
 - 常规发布流程：文档 → typecheck/test/build → commit → annotated tag → push main/tag → GitHub release。
 - 重发同一版本只在用户明确要求时进行；不要擅自 force push 或移动 tag。
-- 当前 `v1.2.2` 同步 2026-12-02 上游模型目录：内置模型 12 → 9（`deepseek-v4.1-flash`、
+- 当前 `v1.2.3` 同步 CodeArts CLI 26.11.33 的客户端版本头；协议与模型目录无变化。
+- `v1.2.2` 同步 2026-12-02 上游模型目录：内置模型 12 → 9（`deepseek-v4.1-flash`、
   `openpangu-2.0-flash`、`openpangu-2.0-pro` 下架），并更新 DeepSeek-V4.1-Flash-1017 与
   智速模式的缓存价格/描述。CLI 仍为最新 26.11.21，协议无变化。
 - `v1.2.1` 将上游模型级限流（`ModelArts.81101/81114`）归一化为可重试的
@@ -272,6 +273,7 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 | `TM.00001001`（模型目录 400） | 签名请求是否带 `Agent-Type: PromptCenter` 和 `X-Language` |
 | `ModelArts.81101/81114`（不限模型） | 上游模型级限流（4/s、100/min、TPM），CLI 同样触发；代理已归一化为 `429 codearts_upstream_rate_limit` + `Retry-After`，不是代理问题 |
 | fetch 报 `Invalid character in header` | `model-name` 是否对中文模型名做了百分号编码 |
+| CLI 升级 `EXDEV: cross-device link` | `/tmp` 是 tmpfs、`$HOME` 是 xfs，升级程序 rename 跨设备失败；wrapper 已设 `TMPDIR="$HOME/.cache/codeartsdoer-tmp"`，重装 CLI 后需重新加；应急用 `cp` 安装 `agentkernel` |
 
 ## 16. 完成定义（DoD）
 
