@@ -39,7 +39,7 @@
 | `src/transport-security.ts` | 可选 SM4-GCM 传输加密：P-256 密钥交换、请求加密、SSE 逐帧解密、明文回退 |
 | `src/credentials.ts` | 凭据解析顺序和掩码 |
 | `src/config.ts` | 端点、端口、模型目录接口、默认参数、日志 |
-| `src/builtin-models.ts` | 9 个内置模型的完整静态快照（2026-12-02） |
+| `src/builtin-models.ts` | 9 个内置模型的完整静态快照（2026-12-05，含 `model_mode`） |
 | `src/models.ts` | 实时模型、快照、旧快照补全、用户模型合并 |
 | `src/vision-routing.ts` | 文本模型遇新图片的视觉回落 |
 | `src/http.ts` / `src/network-error.ts` | 直连 fetch、DNS/连接/超时/TLS 错误提示 |

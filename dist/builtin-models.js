@@ -1,4 +1,4 @@
-// Snapshot of GET /v1/model/builtin (2026-12-02). Keep every upstream field:
+// Snapshot of GET /v1/model/builtin (2026-12-05). Keep every upstream field:
 // the proxy persists and exposes this metadata, and /models returns it too.
 // Regenerate with: curl the signed endpoint and replace the array.
 export const BUILTIN_MODELS = [
@@ -32,7 +32,8 @@ export const BUILTIN_MODELS = [
         "intervals": [],
         "supports_images": false,
         "max_tokens": 65536,
-        "context_window": 202752
+        "context_window": 202752,
+        "model_mode": null
     },
     {
         "model_id": "openpangu-2.1-pro",
@@ -64,7 +65,8 @@ export const BUILTIN_MODELS = [
         "intervals": [],
         "supports_images": false,
         "max_tokens": 65535,
-        "context_window": 524288
+        "context_window": 524288,
+        "model_mode": null
     },
     {
         "model_id": "glm-5.3",
@@ -96,7 +98,8 @@ export const BUILTIN_MODELS = [
         "intervals": [],
         "supports_images": false,
         "max_tokens": 65536,
-        "context_window": 1048576
+        "context_window": 1048576,
+        "model_mode": null
     },
     {
         "model_id": "glm-5.3-flash",
@@ -128,7 +131,8 @@ export const BUILTIN_MODELS = [
         "intervals": [],
         "supports_images": true,
         "max_tokens": 65536,
-        "context_window": 1048576
+        "context_window": 1048576,
+        "model_mode": null
     },
     {
         "model_id": "glm-5.2-sft-harmony",
@@ -160,7 +164,8 @@ export const BUILTIN_MODELS = [
         "intervals": [],
         "supports_images": false,
         "max_tokens": 65535,
-        "context_window": 202752
+        "context_window": 202752,
+        "model_mode": null
     },
     {
         "model_id": "deepseek-v4.1-flash-1017",
@@ -227,7 +232,8 @@ export const BUILTIN_MODELS = [
         "intervals": [],
         "supports_images": true,
         "max_tokens": 65536,
-        "context_window": 1048576
+        "context_window": 1048576,
+        "model_mode": null
     },
     {
         "model_id": "kimi-k3",
@@ -259,7 +265,8 @@ export const BUILTIN_MODELS = [
         "intervals": [],
         "supports_images": true,
         "max_tokens": 65536,
-        "context_window": 1048576
+        "context_window": 1048576,
+        "model_mode": null
     },
     {
         "model_id": "kimi-k3.1-pro",
@@ -291,7 +298,8 @@ export const BUILTIN_MODELS = [
         "intervals": [],
         "supports_images": true,
         "max_tokens": 65536,
-        "context_window": 1048576
+        "context_window": 1048576,
+        "model_mode": null
     },
     {
         "model_id": "speed",
@@ -352,6 +360,7 @@ export const BUILTIN_MODELS = [
         "intervals": [],
         "supports_images": false,
         "max_tokens": 65536,
-        "context_window": 1048576
+        "context_window": 1048576,
+        "model_mode": "fastmode"
     }
 ];
