@@ -229,6 +229,44 @@ claude
 | `kimi-k3.1-pro` | Kimi-K3.1-Pro | 1,048,576 | 65,536 | ✓ |
 | `speed` | 智速模式 | 1,048,576 | 65,536 | |
 
+### 实际模型详情（2026-12-13 实测）
+
+上表的 `context` / `output` 是产品目录口径，不等于上游硬限制。下表用 AK/SK 直连
+`/api/v2/chat/completions`（绕过代理的 `max_tokens` 截断）实测真实输入上限，并用
+HuggingFace / ModelScope 的官方 `config.json` 与 safetensors 统计核对参数：
+
+| 请求 id | 上游响应 `model` | 公开仓库 | 总参数 | 权重格式 | 实测输入上限 | 输出 |
+| --- | --- | --- | ---: | --- | ---: | ---: |
+| `GLM-5.2` | `glm-5.2` | `zai-org/GLM-5.2` | 753.3B | BF16 | 307,200 | 131,072* |
+| `openpangu-2.1-pro` | `openpangu-2.1-pro` | 无公开（2.0-Pro 为 541.5B） | — | — | 512,000 | 70,000 实测 |
+| `glm-5.3` | `glm-5.3` | `zai-org/GLM-5.3` | 753.3B | FP8 E4M3 | 1,044,480 | 131,072* |
+| `glm-5.3-flash` | `glm-5.3-flash` | `zai-org/GLM-5.3-Flash` | 321.3B | FP8 E4M3 | ~1,048,576 | 131,072* |
+| `glm-5.2-sft-harmony` | `glm-5.2-harmony` | 无公开（华为内部增训） | — | — | 196,608 | 131,072* |
+| `deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash-1017` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | 763.2B | FP8 + INT8 + FP4 experts | 1,048,576 | 131,072* |
+| `kimi-k3` | `kimi-k3` | `moonshotai/Kimi-K3` | 2.78T | MXFP4 4-bit | 1,048,576† | 131,072* |
+| `kimi-k3.1-pro` | `kimi-k3.1-pro` | `moonshotai/Kimi-K3.1-Pro` | 2.78T | MXFP4 4-bit | 1,048,576† | 131,072* |
+| `speed` | `deepseek-v4.1-flash-1017` | 路由别名 | — | — | 1,048,576 | 131,072* |
+
+\* 上游接受 `max_tokens=131072`，参数层不校验；代理仍按目录 `limit.output`
+（65,536 / 65,535）截断。`openpangu-2.1-pro` 已实测生成 70,000 tokens
+（`finish_reason=length`），证明目录的 65,535 只是代理口径。
+
+† Kimi 未做长上下文实测（输入 20 元/M、输出 100 元/M，成本过高），
+输入上限取自官方 `config.json` 的 1,048,576。
+
+补充说明：
+
+- 超限报文会直接给出真实上限，例如 `maximum input length 307200`（GLM-5.2）、
+  `512000`（openpangu）、`1044480`（glm-5.3）、`196608`（glm-5.2-sft-harmony）、
+  `input token limit is 1048576`（DeepSeek）。
+- 公开权重本身多为官方量化格式：GLM-5.3 / GLM-5.3-Flash / DeepSeek 为 FP8，
+  Kimi-K3 / K3.1-Pro 为 MXFP4 4-bit，openPangu 另有官方 Int8 W8A8 版本；
+  GLM-5.2 的公开权重是 BF16。这属于模型厂商的发布形态，不能据此推断华为额外自量化。
+- `speed`（智速模式）实测 4 种不同任务全部路由到 `deepseek-v4.1-flash-1017`；
+  `glm-5.2-sft-harmony` 是唯一响应 id 与请求 id 不同的模型（`glm-5.2-harmony`）。
+- 同一段中文 prompt 的 `prompt_tokens` 分别为 44（GLM 系）、61（DeepSeek 系）、
+  116（Kimi 系），对应不同 tokenizer / 后端，不是同一模型换名。
+
 列表优先使用 `/v1/model/builtin` 的实时结果，并缓存到
 `~/.config/opencode/opencode-codearts/models.json`，供下次启动使用。
 
@@ -242,7 +280,7 @@ claude
 - 写入 `models.json` 快照；
 - 出现在 `npm run print-provider` 生成的 provider 配置里。
 
-静态冷启动目录 `src/builtin-models.ts` 也是同一份完整快照（9 个模型，2026-12-02）。
+静态冷启动目录 `src/builtin-models.ts` 也是同一份完整快照（9 个模型，2026-12-05）。
 
 **视觉回落**：文本模型收到新图片时自动转发到 `CODEARTS_VISION_MODEL`（默认
 `glm-5.3-flash`）；历史图片会被替换为文本占位符，避免后续文本轮次报错。
@@ -384,6 +422,10 @@ CLI 26.11.33 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM 
 
 ## 版本记录
 
+- **1.2.4**：README 新增 2026-12-13 实测的“实际模型详情”表（上游响应 id、公开仓库
+  参数量/量化格式、真实输入上限与输出上限）；确认 CodeArts CLI 仍为最新 `26.11.33`、
+  上游 9 个模型与目录字段无变化；`model_mode` 静态快照进入正式发布。无运行时行为变化，
+  测试 117 项不变。
 - **1.2.3**：同步 CodeArts CLI 26.11.33（`x-ot-client-version` / `plugin-version`），
   头部集合、SM4-GCM 加密协议与 9 个模型目录均无变化。记录 `/tmp` 与 `$HOME` 跨设备
   导致升级 `EXDEV` 的规避方式（wrapper 内 `TMPDIR`）。
@@ -413,6 +455,11 @@ Anthropic (`/anthropic/v1/messages`) APIs on `127.0.0.1:17228` (override with
 and pins `NO_PROXY=*` when a proxy environment is present.
 
 `GET /usage` now includes `remaining` and `display_remaining` for each credit bucket.
+1.2.4 adds a measured model table: real input limits (the catalogue's `context_window` is
+only a product-facing value), upstream response ids, and the public checkpoint
+sizes/quantization. The declared `max_tokens` (65,536) is a proxy-side cap; the upstream
+accepts `max_tokens=131072`, and `openpangu-2.1-pro` was observed producing 70,000 output
+tokens.
 1.2.0 adds optional SM4-GCM transport encryption (`CODEARTS_TRANSPORT_ENCRYPT=1`): a
 P-256 key exchange, base64-encoded encrypted request bodies with re-signed headers,
 per-frame SSE decryption, cached session keys and automatic plaintext fallback. It is off
