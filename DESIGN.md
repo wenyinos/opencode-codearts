@@ -103,14 +103,17 @@ Authorization = "SDK-HMAC-SHA256 Access=<AK>,SignedHeaders=<...>,Signature=<...>
 
 ### 风控与追踪头
 
-`codearts run --print-logs --log-level DEBUG` 实测 CLI 26.11.33 会发送并签名以下头；代理逐一补齐：
+`codearts run --print-logs --log-level DEBUG` 实测 CLI 26.12.5 会发送并签名以下头；代理逐一补齐：
+
+CLI 26.12.5 相对 26.11.33 未改协议头集合与端点（仅新增内部的 `x-codeagent-silent` 与
+`/api/v1/queue/wait/query`）；代理同步版本头即可。
 
 | 类别 | 头 |
 | --- | --- |
 | 追踪 | `x-ot-trace-id`（32 hex）、`x-ot-span-id`（16 hex）、`x-snap-traceid`（`<trace>_<span>`） |
 | 会话 | `x-ot-session-id`、`x-ot-parent-session-id`、`user-session-id`、`x-session-affinity` |
-| 客户端 | `x-ot-client-type: CLI`、`x-ot-client-version: 26.11.33`、`x-ot-function: agent-tui`、`client-ip` |
-| 插件/IDE | `plugin-name: CLI`、`plugin-version: 26.11.33`、`ide-name: CLI`、`ide-version: ""` |
+| 客户端 | `x-ot-client-type: CLI`、`x-ot-client-version: 26.12.5`、`x-ot-function: agent-tui`、`client-ip` |
+| 插件/IDE | `plugin-name: CLI`、`plugin-version: 26.12.5`、`ide-name: CLI`、`ide-version: ""` |
 | 请求 | `user-msg-id`、`x-message-id`、`created-time`、`model-id`、`model-name`、`x-language: zh-cn`、`x-remote-origin-url` |
 
 - 每次请求生成新的 trace/span、message id 和 created-time；`x-snap-traceid` 由二者拼接。

@@ -13,7 +13,7 @@
 - **所有请求直连华为云**，不使用系统代理或第三方转发。
 - opencode 自己的后台 service 与本代理是两件事：可以独立停用 opencode daemon，同时保留本代理的 systemd 服务。
 
-当前版本：`1.2.3`。最近一次发布：`v1.2.3`。
+当前版本：`1.2.5`。最近一次发布：`v1.2.5`。
 
 ## 2. 技术栈与硬约束
 
@@ -128,7 +128,7 @@ npm run login
      （base64 文本），用密文重新签名且只签基础头；失败自动回退明文。
 10. 补齐 CodeArts CLI 风控/追踪头：`x-ot-trace-id`、`x-ot-span-id`、`x-snap-traceid`、
     `x-ot-session-id`、`x-ot-parent-session-id`、`user-session-id`、`x-session-affinity`、
-    `x-ot-function: agent-tui`、`x-ot-client-type: CLI`、`x-ot-client-version: 26.11.33`、
+    `x-ot-function: agent-tui`、`x-ot-client-type: CLI`、`x-ot-client-version: 26.12.5`、
     `plugin-name/version`、`ide-name/version`、`x-language`、`x-remote-origin-url`、`client-ip`、
     `user-msg-id`、`x-message-id`、`created-time`、`model-id`、`model-name`（非 ASCII 名做
     百分号编码，和 CLI 一致）。
@@ -240,7 +240,12 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 - 行为变化同步更新 `README.md` 和 `DESIGN.md`，测试数量保持准确。
 - 常规发布流程：文档 → typecheck/test/build → commit → annotated tag → push main/tag → GitHub release。
 - 重发同一版本只在用户明确要求时进行；不要擅自 force push 或移动 tag。
-- 当前 `v1.2.3` 同步 CodeArts CLI 26.11.33 的客户端版本头；协议与模型目录无变化。
+- 当前 `v1.2.5` 同步 CodeArts CLI 26.12.5 的客户端版本头；协议、端点、SM4-GCM 与
+  9 个模型目录均无变化（26.12.5 只新增 CLI 内部 `x-codeagent-silent` 头与
+  `/api/v1/queue/wait/query` 排队查询，代理不需要）。
+- `v1.2.4` README 新增 2026-12-13 实测的“实际模型详情”表（上游响应 id、公开仓库
+  参数量/量化格式、真实输入上限与输出上限）。
+- `v1.2.3` 同步 CodeArts CLI 26.11.33 的客户端版本头；协议与模型目录无变化。
 - `v1.2.2` 同步 2026-12-02 上游模型目录：内置模型 12 → 9（`deepseek-v4.1-flash`、
   `openpangu-2.0-flash`、`openpangu-2.0-pro` 下架），并更新 DeepSeek-V4.1-Flash-1017 与
   智速模式的缓存价格/描述。CLI 仍为最新 26.11.21，协议无变化。

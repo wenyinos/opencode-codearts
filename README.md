@@ -347,11 +347,11 @@ CodeArts 每个账号**最多 3 个并发会话**，第 4 个会被上游直接�
 
 ### 风控与追踪头
 
-代理按 CodeArts CLI 26.11.33 的实际请求补齐并签名以下头，避免上游把代理请求视为匿名客户端：
+代理按 CodeArts CLI 26.12.5 的实际请求补齐并签名以下头，避免上游把代理请求视为匿名客户端：
 
 - 追踪：`x-ot-trace-id`、`x-ot-span-id`、`x-snap-traceid`
 - 会话：`x-ot-session-id`、`x-ot-parent-session-id`、`user-session-id`、`x-session-affinity`
-- 客户端：`x-ot-client-type: CLI`、`x-ot-client-version: 26.11.33`、`x-ot-function: agent-tui`、`client-ip`
+- 客户端：`x-ot-client-type: CLI`、`x-ot-client-version: 26.12.5`、`x-ot-function: agent-tui`、`client-ip`
 - 插件/IDE：`plugin-name`、`plugin-version`、`ide-name`、`ide-version`
 - 请求：`user-msg-id`、`x-message-id`、`created-time`、`model-id`、`model-name`、
   `x-language: zh-cn`、`x-remote-origin-url`
@@ -362,7 +362,7 @@ CodeArts 每个账号**最多 3 个并发会话**，第 4 个会被上游直接�
 
 ### 传输加密（可选）
 
-CLI 26.11.33 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM 传输加密。
+CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM 传输加密。
 代理实现了同一套协议，由 `CODEARTS_TRANSPORT_ENCRYPT=1` 开启（**默认关闭**）：
 
 1. `POST /api/v1/security/key-exchange` 协商会话密钥（ECDH P-256 → SHA-256 取前 16 字节）。
@@ -422,6 +422,10 @@ CLI 26.11.33 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM 
 
 ## 版本记录
 
+- **1.2.5**：同步 CodeArts CLI 26.12.5（`x-ot-client-version` / `plugin-version`）。
+  上游协议、端点、SM4-GCM 传输加密与 9 个模型目录均无变化；26.12.5 仅新增 CLI 内部
+  `x-codeagent-silent` 头与 `/api/v1/queue/wait/query` 排队查询，代理无需实现。
+  测试 117 项不变。
 - **1.2.4**：README 新增 2026-12-13 实测的“实际模型详情”表（上游响应 id、公开仓库
   参数量/量化格式、真实输入上限与输出上限）；确认 CodeArts CLI 仍为最新 `26.11.33`、
   上游 9 个模型与目录字段无变化；`model_mode` 静态快照进入正式发布。无运行时行为变化，
@@ -455,6 +459,9 @@ Anthropic (`/anthropic/v1/messages`) APIs on `127.0.0.1:17228` (override with
 and pins `NO_PROXY=*` when a proxy environment is present.
 
 `GET /usage` now includes `remaining` and `display_remaining` for each credit bucket.
+1.2.5 aligns the client version headers with CodeArts CLI 26.12.5; the protocol,
+endpoints, SM4-GCM transport and the 9-model catalogue are unchanged (26.12.5 only adds
+the CLI-internal `x-codeagent-silent` header and `/api/v1/queue/wait/query`).
 1.2.4 adds a measured model table: real input limits (the catalogue's `context_window` is
 only a product-facing value), upstream response ids, and the public checkpoint
 sizes/quantization. The declared `max_tokens` (65,536) is a proxy-side cap; the upstream
