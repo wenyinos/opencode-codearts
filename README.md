@@ -30,7 +30,7 @@
 ## 前置条件
 
 - Node.js ≥ 20
-- 华为云访问密钥（AK/SK）。获取与配置方式见官方文档：
+- 华为云账号：可在网页控制台用 OAuth 登录，或准备 AK/SK（二选一）：
   <https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html>
 - 可选：opencode ≥ 1.0 或 Claude Code
 

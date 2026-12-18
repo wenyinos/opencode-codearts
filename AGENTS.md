@@ -9,7 +9,7 @@
 - 默认监听 `127.0.0.1:17228`，与 opencode-deveco 的 `17128` 区分。
 - OpenAI 基址：`http://127.0.0.1:17228/v2`。
 - Anthropic 基址：`http://127.0.0.1:17228/anthropic`。
-- **不依赖 magpie**；AK/SK 优先，TUI 网页登录只作模型凭据兜底。
+- **不依赖 magpie**；账号池优先（OAuth/AK-SK，网页控制台管理），环境变量/profile 只读兜底。
 - **所有请求直连华为云**，不使用系统代理或第三方转发。
 - opencode 自己的后台 service 与本代理是两件事：可以独立停用 opencode daemon，同时保留本代理的 systemd 服务。
 
