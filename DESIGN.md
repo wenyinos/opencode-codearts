@@ -343,7 +343,7 @@ scripts/
 | 用量 | magpie hook | `GET /usage` |
 | 守护/自启脚本 | systemd/launchd/Windows | systemd/launchd/Windows |
 | 凭据存储 | jwt.json | AK/SK 不落盘；可选 web 登录 `web-auth.json`（0600） |
-| 依赖 | undici（代理环境） | `sm-crypto-v2`（SM4-GCM）+ WebCrypto + 全局 fetch |
+| 依赖 | undici（代理环境） | `sm-crypto-v2`（SM4-GCM）+ WebCrypto + 全局 fetch；`@opencode-ai/plugin` 仅 devDependencies 类型检查 |
 
 **有意保留的差异**
 

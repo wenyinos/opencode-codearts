@@ -13,7 +13,7 @@
 - **所有请求直连华为云**，不使用系统代理或第三方转发。
 - opencode 自己的后台 service 与本代理是两件事：可以独立停用 opencode daemon，同时保留本代理的 systemd 服务。
 
-当前版本：`1.2.5`。最近一次发布：`v1.2.5`。
+当前版本：`1.2.6`。最近一次发布：`v1.2.6`。
 
 ## 2. 技术栈与硬约束
 
@@ -22,6 +22,8 @@
 - 运行时代码只使用 Node/Bun 内置 `fetch`、WebCrypto 等能力，不随意增加运行时依赖。
   唯一例外：`sm-crypto-v2`（纯 JS SM4-GCM，Node/OpenSSL 不提供 SM4），仅在
   `CODEARTS_TRANSPORT_ENCRYPT=1` 的加密路径使用。
+- `@opencode-ai/plugin` 仅用于插件入口的编译期类型检查，放在 `devDependencies`；
+  独立代理部署（`npm install --omit=dev`）不安装它及其传递依赖。
 - TypeScript 不使用 `any`；外部 JSON 用 `unknown` 和类型收窄处理。
 - 异步 I/O 必须有错误反馈，不静默吞错；日志不得输出 AK/SK、Cookie、refresh token、Authorization 等敏感值。
 - 不读取系统代理；检测到 `HTTP(S)_PROXY` 时固定 `NO_PROXY=*`。
@@ -208,7 +210,8 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
    npm run build
    ```
 
-5. `dist/` 变化要与源码一起提交。
+5. `dist/` 变化要与源码一起提交；CI（`.github/workflows/ci.yml`）会执行同样的
+   typecheck/test/build，并校验 `dist/` 与源码一致。
 6. 需要时重启服务并实测：
 
    ```bash
@@ -240,7 +243,10 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 - 行为变化同步更新 `README.md` 和 `DESIGN.md`，测试数量保持准确。
 - 常规发布流程：文档 → typecheck/test/build → commit → annotated tag → push main/tag → GitHub release。
 - 重发同一版本只在用户明确要求时进行；不要擅自 force push 或移动 tag。
-- 当前 `v1.2.5` 同步 CodeArts CLI 26.12.5 的客户端版本头；协议、端点、SM4-GCM 与
+- 当前 `v1.2.6`：`@opencode-ai/plugin` 从 `dependencies` 移到 `devDependencies`（仅类型
+  检查，独立代理部署不安装）；新增 `.github/workflows/ci.yml`（Node 20/22 的
+  typecheck/test/build + dist 同步检查）。无运行时行为变化。
+- `v1.2.5` 同步 CodeArts CLI 26.12.5 的客户端版本头；协议、端点、SM4-GCM 与
   9 个模型目录均无变化（26.12.5 只新增 CLI 内部 `x-codeagent-silent` 头与
   `/api/v1/queue/wait/query` 排队查询，代理不需要）。
 - `v1.2.4` README 新增 2026-12-13 实测的“实际模型详情”表（上游响应 id、公开仓库

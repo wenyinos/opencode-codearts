@@ -415,13 +415,18 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 - AK/SK 路径**不需要** `maas_type: benefit` 头；带上反而会被网关拒绝（`APIG.0101`）。
 - 用量是尽力而为：读取 `snap-manager/v1/statistics/plugin`，通过 `GET /usage` 查看（含剩余额度）。
 - 运行时只额外依赖 `sm-crypto-v2`（纯 JS 国密库，用于 SM4-GCM）；其余能力使用 Node
-  内置 `fetch` 与 WebCrypto，`@opencode-ai/plugin` 仅提供类型。
+  内置 `fetch` 与 WebCrypto。`@opencode-ai/plugin` 仅提供类型，已放在 `devDependencies`，
+  独立代理部署不需要安装它及其传递依赖。
 - 插件层不是必需的；独立代理 + `print-provider` 即可完成全部功能。
 - 传输加密为可选特性（`CODEARTS_TRANSPORT_ENCRYPT=1`）：默认明文，上游目前仍接受签名
   明文；加密失败会自动回退明文。CLI 的 `X-Encrypt-Capable` 声明只在代理主动加密时使用。
 
 ## 版本记录
 
+- **1.2.6**：把 `@opencode-ai/plugin` 从 `dependencies` 移到 `devDependencies`（仅类型
+  检查需要，独立代理部署不再安装它及其传递依赖）；新增 GitHub Actions CI
+  （`.github/workflows/ci.yml`，Node 20/22 矩阵执行 typecheck、117 项测试、build，
+  并校验 `dist/` 与源码同步）。无运行时行为变化。
 - **1.2.5**：同步 CodeArts CLI 26.12.5（`x-ot-client-version` / `plugin-version`）。
   上游协议、端点、SM4-GCM 传输加密与 9 个模型目录均无变化；26.12.5 仅新增 CLI 内部
   `x-codeagent-silent` 头与 `/api/v1/queue/wait/query` 排队查询，代理无需实现。
@@ -459,6 +464,9 @@ Anthropic (`/anthropic/v1/messages`) APIs on `127.0.0.1:17228` (override with
 and pins `NO_PROXY=*` when a proxy environment is present.
 
 `GET /usage` now includes `remaining` and `display_remaining` for each credit bucket.
+1.2.6 moves `@opencode-ai/plugin` to `devDependencies` (type-checking only, so standalone
+proxy deployments no longer install it or its transitive dependencies) and adds GitHub
+Actions CI for typecheck/test/build with a committed-dist check.
 1.2.5 aligns the client version headers with CodeArts CLI 26.12.5; the protocol,
 endpoints, SM4-GCM transport and the 9-model catalogue are unchanged (26.12.5 only adds
 the CLI-internal `x-codeagent-silent` header and `/api/v1/queue/wait/query`).

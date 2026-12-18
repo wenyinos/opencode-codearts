@@ -1,6 +1,6 @@
 {
   "name": "opencode-codearts",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "description": "OpenCode provider plugin for Huawei Cloud CodeArts (码道) models, authenticated with CODEARTS_CLI_AK / CODEARTS_CLI_SK environment variables.",
   "type": "module",
   "license": "MIT",
@@ -31,10 +31,10 @@
     "clean": "node -e \"import('fs').then(f=>f.rmSync('dist',{recursive:true,force:true}))\""
   },
   "dependencies": {
-    "@opencode-ai/plugin": "^1.17.6",
     "sm-crypto-v2": "^2.0.2"
   },
   "devDependencies": {
+    "@opencode-ai/plugin": "^1.17.6",
     "@types/node": "^22.0.0",
     "typescript": "^5.6.0",
     "vitest": "^4.1.9"
