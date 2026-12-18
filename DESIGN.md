@@ -39,7 +39,8 @@ https://snap-access.cn-north-4.myhuaweicloud.com/api/v2/chat/completions
 **独立代理是主用法**：代理自己运行，opencode 只需要 `provider.codearts`（由
 `npm run print-provider` 生成），不需要把仓库加入 `plugin` 数组。
 
-插件层是**可选的便利层**，同一份 `dist/index.js` 同时导出两种形态：
+插件挂载方式已取消（不再维护或文档推荐）；`dist/index.js` 的 V1/V2 导出仅为旧安装兼容。
+主用法始终是独立代理，`dist/index.js` 保留两种历史形态：
 
 | 形态 | 导出 | 使用方 | 注入方式 |
 | --- | --- | --- | --- |
@@ -163,6 +164,7 @@ CLI 26.12.5 相对 26.11.33 未改协议头集合与端点（仅新增内部的 
 | `POST /api/console/oauth/start` / `GET .../oauth/status` | 启动/轮询 OAuth 登录 |
 | `POST /api/console/accounts/aksk` / `PATCH/DELETE .../<id>` | 新增/启停/置顶/并发上限/删除 |
 | `POST /api/console/claim` | 一键签到所有启用 OAuth 账号 |
+| `PATCH /api/console/settings` | 运行设置：默认并发/队列/冷却/模型/日志/传输加密 |
 | `GET /status` | `{ configured, ak, source, source_file, missing, base_url, anthropic_base_url, models, accounts }` |
 | `GET /health` | `{ ok: true }` |
 
@@ -200,6 +202,18 @@ CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041
   `x-ot-session-id` / `user-session-id` 并参与签名；同一会话切换模型只占一个上游会话，
   避免切 3 次模型就把 3 个会话额度耗尽。
 - OpenAI 与 Anthropic 两条路径共用账号池与闸门。
+
+### 运行设置（网页控制台）
+
+`src/settings.ts` 把控制台设置保存在 `settings.json`（0600），显式值覆盖环境变量，
+清除后回落环境变量/默认值：
+
+- 默认每账号并发、排队上限、排队冷却：保存后由 `CodeArtsProxy.applySettings()`
+  即时应用到 `AccountPool` / `ConcurrencyGate`；账号自身的 `maxConcurrent` 仍优先。
+- Anthropic 模型、视觉回落模型、传输加密：按请求读取，新请求立即生效。
+- 日志级别：`setLogLevelOverride()` 立即生效。
+- 端口：只读展示，仍需 `CODEARTS_PROXY_PORT` + 重启。
+- 传输加密只作用于 OpenAI `/v2/chat/completions`；Anthropic 兼容路径仍为签名明文。
 
 ### 直连策略
 
@@ -282,8 +296,8 @@ CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041
 1. 停用 opencode 自己的后台 service：
    `opencode service set disabled true` + `opencode service stop`；
 2. CodeArts 代理由 systemd user / launchd / Windows 启动项独立管理，登录即运行；
-3. 插件只注入 provider；启动时先探测 17228，已有代理就复用，没有才在当前 opencode
-   进程内启动，opencode 进程退出时代理随之关闭，不会留下独立 daemon。
+3. 不再使用 opencode 插件挂载；独立代理由 systemd/launchd/Windows 管理，登录即运行。
+   旧插件入口代码仅保留兼容，不参与文档支持路径。
 
 - `src/proxy-cli.ts`：独立代理入口（`npm run start:proxy`），处理 SIGINT/SIGTERM。
 - `src/daemon.ts`：可选的 supervisor（`npm start`），用于没有 systemd/launchd 的场景
@@ -307,8 +321,8 @@ CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041
 
 ```
 src/
-├── index.ts              两种插件形态的默认导出
-├── plugin.ts             V1 config hook + V2 setup + 代理生命周期
+├── index.ts              旧插件入口（保留兼容）
+├── plugin.ts             旧 V1/V2 插件入口（保留兼容，不再维护）
 ├── proxy.ts              本地 HTTP 代理（OpenAI/Anthropic、闸门、签名、模型、用量、控制台路由）
 ├── config.ts             provider/端点/端口/静态目录/闸门参数/日志
 ├── credentials.ts        账号池 → env → CODEARTS_ENV_FILE → shell profile → 旧 web login
@@ -316,6 +330,7 @@ src/
 ├── account-pool.ts       每账号并发槽位、选择、热备冷却/切换
 ├── welfare.ts            福利中心每日签到 + 账号积分统计
 ├── web-console.ts        /dashboard 页面、控制台 API、CSRF/Host 校验
+├── settings.ts           控制台运行设置（settings.json 0600）与有效值合并
 ├── oauth.ts              TUI OAuth（CodeArts_Tui + PKCE + DPoP）
 ├── web-auth.ts           旧单账号网页登录持久化、刷新、状态（迁移兜底）
 ├── login-cli.ts          npm run login（写入账号池 + 旧 web-auth）
@@ -333,7 +348,7 @@ src/
 ├── proxy-cli.ts          独立运行代理（npm run start:proxy）
 ├── daemon.ts             supervisor（npm start）
 ├── print-provider.ts     输出 opencode provider 配置
-└── *.test.ts             vitest（140 项）
+└── *.test.ts             vitest（145 项）
 scripts/
 ├── opencode-codearts.service
 ├── com.opencode-codearts.proxy.plist
@@ -346,7 +361,7 @@ scripts/
 
 | 维度 | opencode-deveco | opencode-codearts |
 | --- | --- | --- |
-| 运行形态 | 本地代理 + 可选插件 | 本地代理 + 可选插件（独立代理为主） |
+| 运行形态 | 本地代理 + 插件 | 本地代理（插件挂载已取消，旧入口仅兼容） |
 | 鉴权 | 浏览器登录 + jwtToken 文件 + Bearer | 多账号池（OAuth / AK-SK，网页管理）+ env 兜底 |
 | 请求 | 注入 Bearer，无签名 | SDK-HMAC-SHA256 签名 |
 | 代理端口 | 17128 | **17228** |
@@ -372,14 +387,14 @@ scripts/
 
 ## 十二、测试
 
-`npm test`（vitest，140 项）：
+`npm test`（vitest，145 项）：
 
 - 签名：SHA-256/HMAC 已知向量、canonical request 布局、固定时间戳的确定性、security token。
 - 凭据：env 组合、掩码、zsh/bash/fish/sh 的 profile 顺序与 `set -gx` 解析。
 - 账号：AK/SK 增删改、0600 权限、OAuth 去重、开关/置顶/并发上限、legacy `web-auth` 迁移。
 - 账号池：每账号并发分流、队列满、停用/置顶、热备冷启、env 兜底、总容量。
 - 签到/积分：活动筛选、`USER_LOGIN`/`CREDIT`、成功/已领/40001、AK-SK 不可签到、积分解析。
-- 控制台：页面、state、CSRF/Host 校验、AK/SK 增删改、无 OAuth 时的签到提示。
+- 控制台：页面、state、CSRF/Host 校验、AK/SK 增删改、无 OAuth 时的签到提示、运行设置覆盖环境变量、设置校验。
 - 模型：builtin 解析、VL/禁用过滤、去重、快照读写、旧快照补全、全部上游字段保留、用户配置合并。
 - 用量：总积分优先、空桶丢弃、`limit - remain` 兜底、剩余额度（`remaining`）映射、业务错误码。
 - 闸门：上限、排队、队列满、排队取消、冷却。
@@ -395,7 +410,7 @@ scripts/
   补 `stop` / `tool_calls`、`max_tokens` 截断到模型输出上限。
 - 会话复用：`x-session-id` 优先、`prompt_cache_key` 兜底，两者都写入上游
   `x-ot-session-id` / `user-session-id`。
-- 插件：V1 config hook 注入、用户 provider 保留、快照优先、端口跟随。
+- 旧插件入口：V1 config hook 注入、用户 provider 保留、端口跟随（仅兼容，不再推荐）。
 - 网络错误：DNS、连接拒绝、超时、TLS、连接中断的提示与 cause 链。
 - supervisor：崩溃重启与退避。
 

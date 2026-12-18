@@ -216,11 +216,18 @@ export function pluginDataDir(): string {
 // Logging
 // ---------------------------------------------------------------------------
 
-type LogLevel = "debug" | "info" | "warn" | "error"
+export type LogLevel = "debug" | "info" | "warn" | "error"
 const LEVEL_ORDER: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 }
 
+let logLevelOverride: LogLevel | null = null
+
+/** Apply the web-console log level without restarting the process. */
+export function setLogLevelOverride(level: LogLevel | null): void {
+  logLevelOverride = level
+}
+
 function currentLevel(): number {
-  const raw = (process.env.CODEARTS_LOG_LEVEL ?? "info").toLowerCase()
+  const raw = (logLevelOverride ?? process.env.CODEARTS_LOG_LEVEL ?? "info").toLowerCase()
   return LEVEL_ORDER[raw as LogLevel] ?? LEVEL_ORDER.info
 }
 

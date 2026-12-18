@@ -1,9 +1,8 @@
 # opencode-codearts
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![OpenCode plugin](https://img.shields.io/badge/OpenCode-plugin-blue)](https://opencode.ai)
 ![no magpie](https://img.shields.io/badge/magpie-not%20required-lightgrey)
-![tests](https://img.shields.io/badge/tests-140%20passing-success)
+![tests](https://img.shields.io/badge/tests-145%20passing-success)
 
 把[华为云码道 CodeArts（代码智能体）](https://www.huaweicloud.com/product/codearts.html)
 的模型接入 opencode / Claude Code：
@@ -13,6 +12,8 @@
   今日签到状态。环境变量 / shell profile 作为只读兜底账号。
 - **热备切换**：某个账号返回 401/403、签名失败或会话配额耗尽时，自动切换到下一个启用
   账号重试；OAuth 账号到期前自动刷新，刷新永久失败才标记为需重新登录。
+- **控制台运行设置**：默认并发、排队上限、冷却、Anthropic/视觉模型、日志级别、传输加密
+  开关都能在网页里改，保存到 `settings.json` 并对新请求生效；端口需改环境变量并重启。
 - **一键签到**：控制台上的按钮会遍历所有启用的 OAuth 账号，串行领取福利中心每日签到，
   逐号显示「成功 +积分 / 今日已领 / 失败原因」。
 - **本地代理**：默认 `127.0.0.1:17228`，同时提供 OpenAI 与 Anthropic 两套接口。
@@ -34,7 +35,10 @@
   <https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html>
 - 可选：opencode ≥ 1.0 或 Claude Code
 
-## 配置 AK/SK
+## 配置 AK/SK（可选）
+
+<details>
+<summary>展开查看 AK/SK 环境变量与 shell profile 兜底配置</summary>
 
 官方文档中的变量名就是本代理使用的变量名：
 
@@ -53,7 +57,7 @@ export CODEARTS_CLI_SK="Secret Access Key"
 codearts models
 ```
 
-### shell profile 兜底
+**shell profile 兜底**
 
 代理进程可能由 systemd / opencode 后台 service 启动，环境里没有你终端导出的变量。
 这时会读取当前 shell 的 profile：
@@ -71,6 +75,8 @@ codearts models
 - 指定其他文件：`export CODEARTS_ENV_FILE=/path/to/file`
 - 关闭兜底：`export CODEARTS_DISABLE_PROFILE=1`
 
+</details>
+
 ### 认证优先级（账号池优先，环境变量兜底）
 
 1. 控制台里**启用中**的账号，按「置顶 → 顺序」选择（OAuth / AK/SK 各自独立开关）。
@@ -85,10 +91,10 @@ OAuth 账号保存在 `~/.config/opencode/opencode-codearts/accounts.json`（060
 > 早期的可选每日签到（Cookie 导入 + systemd timer）已在 1.1.1 移除；现在改为网页控制台
 > 里的手动「一键签到」，仍然只支持 OAuth 账号（福利接口需要 web token + AK/SK 签名）。
 
-## 用法一：独立本地代理（推荐，不需要插件列表）
+## 用法：独立本地代理
 
-这两个项目本质上都是本地代理；代理自己跑起来后，只要在 opencode 里声明 provider 即可，
-**不需要把仓库挂进 `plugin` 数组**。
+代理自己跑起来后，只要在 opencode（或任意 OpenAI 兼容客户端）里声明 provider 即可。
+opencode 插件挂载方式已取消，不再作为文档支持路径。
 
 ```bash
 cd /path/to/opencode-codearts
@@ -184,26 +190,6 @@ curl http://127.0.0.1:17228/status
 opencode service unset disabled
 opencode service start
 ```
-
-## 用法二：opencode 插件（可选）
-
-如果希望 opencode 启动时自动拉起代理并注入 provider，可以把仓库加入 `plugin` 数组：
-
-```json
-{
-  "plugin": ["file:///path/to/opencode-codearts"]
-}
-```
-
-模块同时导出 V1 `{ id, server }` 与当前 opencode V2 的 `{ id, setup }`，两种加载器都能用。
-插件只负责注入 provider；它不会留下常驻 daemon：
-
-- 如果 17228 上已经是 systemd/手动启动的 CodeArts 代理，插件探测 `/status` 后**直接复用**；
-- 如果没有，插件才在当前 opencode 进程内启动一个临时代理，opencode 进程退出时代理随之关闭。
-
-核心行为与独立代理完全一致。
-
-> 首次安装或更新插件后请重启一次 opencode。
 
 ## Claude Code / Anthropic 客户端
 
@@ -310,6 +296,9 @@ HuggingFace / ModelScope 的官方 `config.json` 与 safetensors 统计核对参
   AK/SK 账号不能签到（福利接口需要 web token + AK/SK 签名双要素）。
 - **热备与分流**：某个账号 401/403、签名失败或会话配额耗尽时自动切换下一个启用账号；
   单账号超过并发上限时自动分流到其他账号，所有账号都满才排队/429。
+- **运行设置**：默认每账号并发、排队上限、排队冷却、Anthropic 模型、视觉回落模型、
+  日志级别、传输加密（SM4-GCM）开关都在控制台里改；保存到 `settings.json`（0600）并对
+  新请求即时生效。端口是只读的，仍用 `CODEARTS_PROXY_PORT` + 重启修改。
 - **即时生效**：账号开关、置顶、并发上限写入 `accounts.json`（0600），改完立即影响
   新请求，不需要重启代理。
 
@@ -521,13 +510,18 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 | `CODEARTS_ENV_FILE` | — | 指定 profile 文件 |
 | `CODEARTS_DISABLE_PROFILE` | — | `1` 关闭 profile 兜底 |
 | `CODEARTS_PROXY_PORT` | 17228 | 本地代理端口 |
-| `CODEARTS_MAX_CONCURRENCY` | 3 | 并发 chat 上限 |
+| `CODEARTS_MAX_CONCURRENCY` | 3 | 每个账号的默认并发上限 |
 | `CODEARTS_MAX_QUEUE` | 3 | 排队上限；0 = 不排队 |
 | `CODEARTS_QUEUE_COOLDOWN_SEC` | 1 | 排队请求冷却秒数 |
 | `CODEARTS_ANTHROPIC_MODEL` | `glm-5.3-flash` | Claude 模型名映射到的 CodeArts 模型 |
 | `CODEARTS_VISION_MODEL` | `glm-5.3-flash` | 文本模型遇图时的视觉回落模型 |
 | `CODEARTS_TRANSPORT_ENCRYPT` | — | `1` 开启 SM4-GCM 传输加密（默认明文，失败自动回退） |
 | `CODEARTS_LOG_LEVEL` | `info` | `debug` 看详细日志 |
+
+> 网页控制台「运行设置」会覆盖 `MAX_CONCURRENCY`、`MAX_QUEUE`、`QUEUE_COOLDOWN_SEC`、
+> `ANTHROPIC_MODEL`、`VISION_MODEL`、`TRANSPORT_ENCRYPT`、`LOG_LEVEL`，保存在
+> `~/.config/opencode/opencode-codearts/settings.json`（0600），清除对应项后回落到环境变量。
+> `CODEARTS_PROXY_PORT` 需要改环境变量并重启，页面只读展示当前端口。
 
 ## 故障排查
 
@@ -557,14 +551,18 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 - 运行时只额外依赖 `sm-crypto-v2`（纯 JS 国密库，用于 SM4-GCM）；其余能力使用 Node
   内置 `fetch` 与 WebCrypto。`@opencode-ai/plugin` 仅提供类型，已放在 `devDependencies`，
   独立代理部署不需要安装它及其传递依赖。
-- 插件层不是必需的；独立代理 + `print-provider` 即可完成全部功能。
+- 插件挂载方式已取消；独立代理 + `print-provider` 即可完成全部功能。旧插件入口代码
+  仅保留兼容，不再维护或文档推荐。
 - 传输加密为可选特性（`CODEARTS_TRANSPORT_ENCRYPT=1`）：默认明文，上游目前仍接受签名
   明文；加密失败会自动回退明文。CLI 的 `X-Encrypt-Capable` 声明只在代理主动加密时使用。
 
 ## 版本记录
 
-- **1.3.1**：README 增加服务器端 SSH 端口转发部署说明（`ssh -L`、systemd 隧道服务、
-  远程 OAuth 回调限制）；无运行时行为变化，140 项测试不变。
+- **1.3.1（重发）**：README 折叠 AK/SK 环境变量与 shell profile 配置；移除 opencode 插件
+  挂载用法（插件方式已取消，代码入口仅保留兼容）；增加服务器端 SSH 端口转发部署说明；
+  网页控制台新增「运行设置」（并发/队列/冷却/Anthropic/视觉/日志/传输加密，写入
+  `settings.json`），底部新增开源仓库链接；发布流程补充“重启后校验 `/dashboard` 版本号”。
+  测试 145 项 / 19 文件。
 - **1.3.0**：新增多账号网页控制台 `GET /dashboard`：OAuth / AK-SK 账号管理、独立启停/置顶/
   并发上限（1–16）、剩余积分与过期时间、每日签到状态、一键签到；新增账号池热备切换
   （401/403/签名失败/会话配额耗尽自动换号）与按账号并发分流；环境变量保留为只读兜底；
@@ -602,18 +600,22 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 
 ## English
 
-**opencode-codearts** is a local proxy and optional opencode plugin for Huawei Cloud
-CodeArts (码道). It authenticates with `CODEARTS_CLI_AK` / `CODEARTS_CLI_SK` by default
-(the `/dashboard` console manages multiple OAuth and AK/SK accounts, with environment
-credentials as the last fallback; no magpie), signs every request
-with Huawei's SDK-HMAC-SHA256, and serves both OpenAI (`/v2/chat/completions`) and
+**opencode-codearts** is a local OpenAI/Anthropic proxy for Huawei Cloud CodeArts (码道).
+The opencode plugin mount has been retired; use the standalone proxy and declare the
+provider in the client. It authenticates with `CODEARTS_CLI_AK` / `CODEARTS_CLI_SK` or the
+multi-account pool managed by the `/dashboard` console (OAuth/AK/SK accounts, with
+environment credentials as the last fallback; no magpie), signs every request with
+Huawei's SDK-HMAC-SHA256, and serves both OpenAI (`/v2/chat/completions`) and
 Anthropic (`/anthropic/v1/messages`) APIs on `127.0.0.1:17228` (override with
 `CODEARTS_PROXY_PORT`). Connections are direct; the proxy never reads OS proxy settings
 and pins `NO_PROXY=*` when a proxy environment is present.
 
 `GET /usage` now includes `remaining` and `display_remaining` for each credit bucket.
 1.3.1 adds a server-deployment section covering SSH local port forwarding and the remote
-OAuth callback caveat; no runtime changes.
+OAuth callback caveat; the console gains a runtime-settings card (concurrency, queue,
+cooldown, models, log level, SM4-GCM transport encryption) persisted in `settings.json`,
+and its footer links the repository. The release checklist verifies the dashboard version
+after a restart.
 1.3.0 adds the multi-account web console at `/dashboard`: OAuth and AK/SK accounts with
 independent enable/pin/per-account concurrency settings, per-account credits and expiry,
 a one-click daily check-in, hot-standby failover on auth/session errors, and per-account
@@ -659,8 +661,8 @@ export ANTHROPIC_MODEL=glm-5.3-flash
 claude
 ```
 
-The plugin entry (`{ id, server, setup }`) is optional: it only auto-starts the proxy and
-injects the provider. See [DESIGN.md](./DESIGN.md) for the full architecture.
+The standalone proxy is the supported entry point; the old plugin module is kept only
+for backward compatibility. See [DESIGN.md](./DESIGN.md) for the architecture.
 
 > The optional daily check-in (cookie import + systemd timer) was removed in the reissued
 > 1.1.1: the web session expires too often to run unattended.

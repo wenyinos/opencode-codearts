@@ -1,13 +1,15 @@
 export type AcquireOutcome = "admitted" | "abandoned" | "queue-full";
 export declare class ConcurrencyGate {
     private limit;
-    private readonly cooldownMs;
-    private readonly maxQueue;
+    private cooldownMs;
+    private maxQueue;
     private active;
     private readonly waiters;
     constructor(limit: number, cooldownMs?: number, maxQueue?: number);
     /** Resize the global limit when the number of enabled accounts changes. */
     setLimit(limit: number): void;
+    setCooldownMs(cooldownMs: number): void;
+    setMaxQueue(maxQueue: number): void;
     /**
      * Take a slot or wait for one. `admitted` means the caller owes exactly one
      * `release()`; `abandoned` means the signal aborted while queued (no slot was

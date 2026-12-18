@@ -20,8 +20,8 @@ export type AcquireResult = AccountLease | "queue-full" | "abandoned" | "no-acco
 export declare class AccountPool {
     private readonly env;
     private readonly fetcher;
-    private readonly queueLimit;
-    private readonly defaultMaxConcurrent;
+    private queueLimit;
+    private defaultMaxConcurrent;
     private readonly active;
     private readonly unhealthyUntil;
     private readonly refreshing;
@@ -31,6 +31,8 @@ export declare class AccountPool {
         maxQueue?: number;
         defaultMaxConcurrent?: number;
     });
+    setDefaultMaxConcurrent(maxConcurrent: number): void;
+    setQueueLimit(maxQueue: number): void;
     /** Refresh expired OAuth records and return all usable candidates. */
     private candidates;
     private usable;

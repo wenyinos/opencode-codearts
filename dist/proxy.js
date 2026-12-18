@@ -20,7 +20,7 @@
 import http from "node:http";
 import { randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
-import { ANTHROPIC_MODEL_ENV, CATALOG, CHAT_API_BASE, CODEARTS_CLIENT_FUNCTION, CODEARTS_CLIENT_TYPE, CODEARTS_CLIENT_VERSION, CODEARTS_ORIGIN_URL, DEFAULT_ANTHROPIC_MODEL, PLUGIN_VERSION, PROXY_HOST, PROVIDER_ID, REQUEST_TIMEOUT_MS, STATISTICS_URL, UPSTREAM_IDLE_TIMEOUT_MS, log, maxConcurrency, maxQueue, proxyPort, queueCooldownMs, } from "./config.js";
+import { CATALOG, CHAT_API_BASE, CODEARTS_CLIENT_FUNCTION, CODEARTS_CLIENT_TYPE, CODEARTS_CLIENT_VERSION, CODEARTS_ORIGIN_URL, DEFAULT_ANTHROPIC_MODEL, PLUGIN_VERSION, PROXY_HOST, PROVIDER_ID, REQUEST_TIMEOUT_MS, STATISTICS_URL, UPSTREAM_IDLE_TIMEOUT_MS, log, maxConcurrency, maxQueue, proxyPort, queueCooldownMs, setLogLevelOverride, } from "./config.js";
 import { anthropicToOpenaiChat, openaiChatStreamToAnthropic, openaiChatToAnthropic, } from "./anthropic-transform.js";
 import { credentialStatus, resolveCredentials, } from "./credentials.js";
 import { ENV_ACCOUNT_ID, migrateLegacyWebAuth } from "./accounts.js";
@@ -31,11 +31,12 @@ import { catalogFromRemote, fetchRemoteModels, loadPersistedModels, persistModel
 import { describeNetworkError } from "./network-error.js";
 import { normalizeOpenAIChatBody } from "./normalize.js";
 import { signRequestHuawei } from "./signing.js";
-import { decryptResponseStream, encryptChatBody, isEncryptedResponse, negotiateSessionKey, sessionKeyUsable, transportEncryptEnabled, } from "./transport-security.js";
+import { decryptResponseStream, encryptChatBody, isEncryptedResponse, negotiateSessionKey, sessionKeyUsable, } from "./transport-security.js";
 import { currentWebCredential, webAuthStatus } from "./web-auth.js";
 import { usageFromStatistics } from "./usage.js";
 import { applyVisionRouting } from "./vision-routing.js";
 import { WebConsole } from "./web-console.js";
+import { effectiveSettings, loadSettings, transportEncryptEffective } from "./settings.js";
 const CREDENTIALS_DOC = "https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html";
 const QUEUE_FULL_MESSAGE = "CodeArts 并发会话已满（默认最多 3 个），请稍后重试或关闭部分会话。";
 const CONCURRENCY_LIMIT_PATTERNS = [
@@ -213,7 +214,7 @@ function codeartsClientHeaders(sessionId, model) {
  * Apply CodeArts-side request rewrites and the vision fallback. Keeps the
  * original bytes on a malformed body and reports the outbound model id.
  */
-function prepareOpenAIBody(input) {
+function prepareOpenAIBody(input, env = process.env) {
     try {
         const parsed = JSON.parse(new TextDecoder().decode(input));
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -226,7 +227,7 @@ function prepareOpenAIBody(input) {
             current = normalized.body;
             changed = true;
         }
-        const routing = applyVisionRouting(current);
+        const routing = applyVisionRouting(current, env);
         if (routing) {
             current = routing.body;
             changed = true;
@@ -283,6 +284,9 @@ export class CodeArtsProxy {
     gate;
     accountPool;
     webConsole;
+    optionMaxConcurrency;
+    optionMaxQueue;
+    optionCooldownMs;
     server = null;
     /** SM4-GCM session keys, one per account (STS credentials differ). */
     transportKeys = new Map();
@@ -292,6 +296,9 @@ export class CodeArtsProxy {
         this.upstreamBase = (options.upstreamBase ?? CHAT_API_BASE).replace(/\/$/, "");
         this.fetcher = options.fetcher ?? directFetch;
         this.env = options.env ?? process.env;
+        this.optionMaxConcurrency = options.maxConcurrency;
+        this.optionMaxQueue = options.maxQueue;
+        this.optionCooldownMs = options.queueCooldownMs;
         const configuredMaxQueue = options.maxQueue ?? maxQueue(this.env);
         this.gate = new ConcurrencyGate(options.maxConcurrency ?? maxConcurrency(this.env), options.queueCooldownMs ?? queueCooldownMs(this.env), configuredMaxQueue);
         this.accountPool = new AccountPool(this.env, {
@@ -306,9 +313,25 @@ export class CodeArtsProxy {
             hostname: this.hostname,
             upstreamBase: this.upstreamBase,
             accountPool: this.accountPool,
+            onSettingsChange: () => this.applySettings(),
         });
     }
+    /**
+     * Apply persisted console settings to the live proxy: log level, default
+     * per-account concurrency, queue limits and cooldown. Per-account overrides
+     * remain in accounts.json; this only changes the defaults.
+     */
+    applySettings() {
+        const settings = effectiveSettings(this.env);
+        setLogLevelOverride(settings.logLevel);
+        this.accountPool.setDefaultMaxConcurrent(this.optionMaxConcurrency ?? settings.maxConcurrency);
+        this.accountPool.setQueueLimit(this.optionMaxQueue ?? settings.maxQueue);
+        this.gate.setMaxQueue(this.optionMaxQueue ?? settings.maxQueue);
+        this.gate.setCooldownMs(this.optionCooldownMs ?? settings.queueCooldownSec * 1000);
+        this.gate.setLimit(this.accountPool.totalCapacity());
+    }
     async start() {
+        this.applySettings();
         installDirectNetworkPolicy(this.env);
         migrateLegacyWebAuth(this.env);
         this.gate.setLimit(this.accountPool.totalCapacity());
@@ -579,7 +602,7 @@ export class CodeArtsProxy {
             });
             return;
         }
-        const prepared = prepareOpenAIBody(await this.collectBody(req));
+        const prepared = prepareOpenAIBody(await this.collectBody(req), this.visionEnv());
         const body = prepared.body;
         const target = `${this.upstreamBase}/chat/completions`;
         const model = prepared.model;
@@ -698,7 +721,7 @@ export class CodeArtsProxy {
                 return this.fetcher(target, { method: "POST", headers, body: payload, signal });
             };
             let encryptedKey = null;
-            if (transportEncryptEnabled(this.env)) {
+            if (transportEncryptEffective(this.env)) {
                 encryptedKey = await this.transportKeyFor(lease.account.id, lease.account.credentials);
             }
             let upstream;
@@ -782,7 +805,7 @@ export class CodeArtsProxy {
                     const retryLease = await this.accountPool.acquire(`chat ${model || "unknown"}`, clientGone.signal);
                     if (typeof retryLease === "object") {
                         lease = retryLease;
-                        encryptedKey = transportEncryptEnabled(this.env)
+                        encryptedKey = transportEncryptEffective(this.env)
                             ? await this.transportKeyFor(lease.account.id, lease.account.credentials)
                             : null;
                         try {
@@ -811,7 +834,7 @@ export class CodeArtsProxy {
                     const retryLease = await this.accountPool.acquire(`chat ${model || "unknown"}`, clientGone.signal);
                     if (typeof retryLease === "object") {
                         lease = retryLease;
-                        encryptedKey = transportEncryptEnabled(this.env)
+                        encryptedKey = transportEncryptEffective(this.env)
                             ? await this.transportKeyFor(lease.account.id, lease.account.credentials)
                             : null;
                         try {
@@ -1060,17 +1083,20 @@ export class CodeArtsProxy {
     // -------------------------------------------------------------------------
     // Anthropic Messages compatibility (Claude Code and other Anthropic clients)
     // -------------------------------------------------------------------------
+    /** Vision fallback model from console settings, merged into the env. */
+    visionEnv() {
+        const settings = loadSettings(this.env);
+        if (!settings.visionModel)
+            return this.env;
+        return { ...this.env, CODEARTS_VISION_MODEL: settings.visionModel };
+    }
     /** Pick the CodeArts model for an Anthropic request. */
     anthropicModel(requested) {
         const catalog = loadPersistedModels() ?? CATALOG;
         const clean = requested.trim().replace(/^codearts\//, "");
         if (clean && catalog[clean])
             return clean;
-        const configured = (this.env[ANTHROPIC_MODEL_ENV] ??
-            process.env[ANTHROPIC_MODEL_ENV] ??
-            "")
-            .trim()
-            .replace(/^codearts\//, "");
+        const configured = effectiveSettings(this.env).anthropicModel;
         return configured || DEFAULT_ANTHROPIC_MODEL;
     }
     anthropicError(res, status, type, message) {

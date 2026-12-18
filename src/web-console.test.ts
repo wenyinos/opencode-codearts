@@ -3,7 +3,7 @@ import http from "node:http"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { STATISTICS_URL } from "./config.js"
+import { PLUGIN_VERSION, STATISTICS_URL } from "./config.js"
 import type { Fetcher } from "./http.js"
 import { CodeArtsProxy } from "./proxy.js"
 
@@ -29,6 +29,7 @@ beforeEach(() => {
   file = path.join(dir, "accounts.json")
   env = {
     CODEARTS_ACCOUNTS_FILE: file,
+    CODEARTS_SETTINGS_FILE: path.join(dir, "settings.json"),
     CODEARTS_DISABLE_PROFILE: "1",
   }
 })
@@ -68,14 +69,32 @@ describe("web console", () => {
     expect(page.status).toBe(200)
     const html = await page.text()
     expect(html).toContain("CodeArts 控制台")
+    expect(html).toContain(`v${PLUGIN_VERSION}`)
+    expect(html).toContain("github.com/wenyinos/opencode-codearts")
     expect(html).toContain("一键签到")
     const state = (await (await fetch(`${base}/api/console/state`)).json()) as {
-      config: { openai_base_url: string; anthropic_base_url: string; api_key: string }
+      config: {
+        openai_base_url: string
+        anthropic_base_url: string
+        api_key: string
+        default_max_concurrent: number
+        max_queue: number
+        queue_cooldown_sec: number
+        anthropic_model: string
+        vision_model: string
+        log_level: string
+        transport_encrypt: boolean
+        transport_encrypt_source: string
+      }
       accounts: unknown[]
     }
     expect(state.config.openai_base_url).toBe(`${base}/v2`)
     expect(state.config.anthropic_base_url).toBe(`${base}/anthropic`)
     expect(state.config.api_key).toBe("opencode-oauth-dummy-key")
+    expect(state.config.transport_encrypt).toBe(false)
+    expect(state.config.transport_encrypt_source).toBe("env")
+    expect(state.config.default_max_concurrent).toBe(3)
+    expect(state.config.anthropic_model).toBe("glm-5.3-flash")
     expect(state.accounts).toEqual([])
   })
 
@@ -105,6 +124,57 @@ describe("web console", () => {
       req.end()
     })
     expect(foreignHost).toBe(403)
+  })
+
+  it("updates runtime settings with the CSRF token", async () => {
+    const { base, csrf } = await start()
+    const headers = { "content-type": "application/json", "x-codearts-csrf": csrf }
+    const patched = await fetch(`${base}/api/console/settings`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({
+        transportEncrypt: true,
+        maxConcurrency: 2,
+        maxQueue: 1,
+        queueCooldownSec: 0,
+        anthropicModel: "glm-5.3",
+        visionModel: "glm-5.2",
+        logLevel: "info",
+      }),
+    })
+    expect(patched.status).toBe(200)
+    const state = (await (await fetch(`${base}/api/console/state`)).json()) as {
+      config: {
+        max_queue: number
+        queue_cooldown_sec: number
+        anthropic_model: string
+        vision_model: string
+        log_level: string
+        transport_encrypt: boolean
+        transport_encrypt_source: string
+      }
+    }
+    expect(state.config.max_queue).toBe(1)
+    expect(state.config.queue_cooldown_sec).toBe(0)
+    expect(state.config.anthropic_model).toBe("glm-5.3")
+    expect(state.config.vision_model).toBe("glm-5.2")
+    expect(state.config.log_level).toBe("info")
+    expect(state.config.transport_encrypt).toBe(true)
+    expect(state.config.transport_encrypt_source).toBe("console")
+
+    const invalid = await fetch(`${base}/api/console/settings`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ maxConcurrency: 99 }),
+    })
+    expect(invalid.status).toBe(400)
+
+    const noCsrf = await fetch(`${base}/api/console/settings`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ maxConcurrency: 2 }),
+    })
+    expect(noCsrf.status).toBe(403)
   })
 
   it("adds, edits and deletes an AK/SK account from the console", async () => {

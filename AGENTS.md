@@ -5,7 +5,8 @@
 ## 1. 项目定位
 
 - 把华为云码道 CodeArts 的模型接入 **opencode、ZCode、Claude Code**。
-- 主体是一个**本地代理**，插件是可选入口，不是必须挂载到 opencode 插件列表。
+- 主体是**独立本地代理**；opencode 插件挂载方式已取消，旧入口代码仅保留兼容，
+  不再维护或文档推荐。
 - 默认监听 `127.0.0.1:17228`，与 opencode-deveco 的 `17128` 区分。
 - OpenAI 基址：`http://127.0.0.1:17228/v2`。
 - Anthropic 基址：`http://127.0.0.1:17228/anthropic`。
@@ -44,13 +45,14 @@
 | `src/account-pool.ts` | 每账号并发槽位、选择、热备冷却与切换 |
 | `src/welfare.ts` | 福利中心每日签到、账号积分统计 |
 | `src/web-console.ts` | `/dashboard` 页面、控制台 API、CSRF/Host 校验 |
+| `src/settings.ts` | 控制台运行设置（settings.json 0600）与有效值合并 |
 | `src/config.ts` | 端点、端口、模型目录接口、默认参数、日志 |
 | `src/builtin-models.ts` | 9 个内置模型的完整静态快照（2026-12-05，含 `model_mode`） |
 | `src/models.ts` | 实时模型、快照、旧快照补全、用户模型合并 |
 | `src/vision-routing.ts` | 文本模型遇新图片的视觉回落 |
 | `src/http.ts` / `src/network-error.ts` | 直连 fetch、DNS/连接/超时/TLS 错误提示 |
 | `src/oauth.ts` / `src/web-auth.ts` | TUI OAuth、web 凭据保存和刷新 |
-| `src/plugin.ts` / `src/index.ts` | opencode V1/V2 插件入口 |
+| `src/plugin.ts` / `src/index.ts` | 旧插件入口（保留兼容，不再维护） |
 | `src/proxy-cli.ts` / `src/daemon.ts` | 独立代理和可选 supervisor |
 | `scripts/` | systemd、launchd、Windows 自启动脚本 |
 | `src/*.test.ts` | Vitest 单元与代理集成测试 |
@@ -60,7 +62,7 @@
 ```bash
 npm install
 npm run typecheck     # tsc --noEmit
-npm test              # Vitest，当前 140 项
+npm test              # Vitest，当前 145 项
 npm run build         # 更新 dist/
 npm run start:proxy   # 直接启动代理
 npm start             # 可选 supervisor
@@ -95,6 +97,9 @@ npm run print-provider
 - `CODEARTS_DISABLE_PROFILE=1` 只关闭 profile 解析，不影响账号池或 web 登录兜底。
 - `CODEARTS_ACCOUNTS_FILE` 可覆盖账号文件路径（测试用）；`CODEARTS_DISABLE_ACCOUNTS=1`
   关闭账号池读取（测试用，显式文件路径时仍生效）。
+- 网页控制台的运行设置保存在 `~/.config/opencode/opencode-codearts/settings.json`
+  （0600），覆盖并发、队列、冷却、Anthropic/视觉模型、日志级别和传输加密；清除后回落到
+  环境变量。`CODEARTS_PROXY_PORT` 不支持热改，仍需环境变量 + 重启。
 
 常用环境变量：
 
@@ -119,6 +124,8 @@ npm run print-provider
 - `GET /status`、`GET /health`：状态和存活检查。
 - `GET /dashboard`：多账号网页控制台（`GET /` 302 到此）；`/api/console/*` 提供账号、
   OAuth 登录、积分/签到、启停/并发上限等 API（修改类请求需 CSRF token）。
+  `PATCH /api/console/settings` 修改运行设置；`applySettings()` 即时应用日志级别、
+  默认并发、队列/冷却，其余设置按请求读取。
 - 旧的 `GET /login`、`GET /logout` 已移除，登录统一走控制台（`npm run login` 仍可作为
   命令行 OAuth 入口）。
 
@@ -208,11 +215,11 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 - 快照位置：`~/.config/opencode/opencode-codearts/models.json`。
 - `ModelInfo.upstream` 不得丢弃原始字段；`limit.output` 同时用于 token 截断。
 
-## 11. 插件与自启动
+## 11. 插件入口与自启动
 
-- V1 导出 `{ id, server }`，V2 导出 `{ id, setup }`。
-- V2 provider 包使用 `@opencode/ai/providers/openai-compatible`；V1/独立 provider 配置保留 `@ai-sdk/openai-compatible`。
-- 插件先探测 17228：已有 systemd/手动代理就复用；没有才在 opencode 进程内启动临时代理，进程退出即关闭。
+- opencode 插件挂载方式已取消：不再发版验证 V1/V2 挂载，旧 `src/plugin.ts` / `src/index.ts`
+  仅保留代码兼容；文档和部署只推荐独立代理 + provider 配置。
+- 插件代码若保留，V1 导出 `{ id, server }`、V2 导出 `{ id, setup }`；不要新增依赖或功能。
 - 主部署方式是 `opencode-codearts.service`（systemd user）。
 - 远程服务器部署保持监听 `127.0.0.1:17228`，客户端用 `ssh -N -L 17228:127.0.0.1:17228 user@server`
   建立本地转发；OAuth 回调随机端口无法复用该隧道，远程签到/登录需在服务器本机完成或用 AK/SK。
@@ -247,7 +254,7 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 ## 13. 测试与实测要求
 
-当前为 **140 项 Vitest 测试，18 个测试文件**。
+当前为 **145 项 Vitest 测试，19 个测试文件**。
 
 除单元测试外，涉及客户端兼容时至少做以下实测：
 
@@ -265,9 +272,15 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 - 行为变化同步更新 `README.md` 和 `DESIGN.md`，测试数量保持准确。
 - 常规发布流程：文档 → typecheck/test/build → commit → annotated tag → push main/tag → GitHub release。
+- 版本号变更后必须重启服务并验证网页控制台版本：`/dashboard` 标题与
+  `/api/console/state` 的 `version` 必须等于 `package.json` 的版本。控制台的
+  `PLUGIN_VERSION` 在进程启动时读取 `package.json`，不会热更新；只用 `npm run build`
+  而不重启，页面仍会显示旧版本。
 - 重发同一版本只在用户明确要求时进行；不要擅自 force push 或移动 tag。
-- 当前 `v1.3.1`：README 新增服务器端 SSH 端口转发说明（`ssh -L`、systemd 隧道服务、
-  远程 OAuth 回调限制）；无运行时行为变化，140 项测试不变。
+- 当前 `v1.3.1`（重发）：README 折叠 AK/SK 配置、移除 opencode 插件挂载用法（插件方式
+  已取消，旧入口仅兼容）；新增服务器端 SSH 端口转发说明；网页控制台新增「运行设置」
+  （并发/队列/冷却/Anthropic/视觉/日志/传输加密，写入 `settings.json`）和底部仓库链接；
+  发布规则补充「重启后校验 `/dashboard` 版本号」。测试 145 项 / 19 文件。
 - `v1.3.0`：新增多账号网页控制台（`/dashboard`）——OAuth/AK-SK 账号管理、独立启停/
   置顶/并发上限、积分与过期时间、一键签到；新增账号池热备切换与按账号并发分流；环境变量
   保留为只读兜底；移除 `/login` `/logout`；旧 `web-auth.json` 自动迁移。测试 140 项 / 18 文件。
@@ -316,7 +329,8 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 ## 16. 完成定义（DoD）
 
-- 回归测试覆盖问题，140 项或更新后的全部测试通过。
+- 回归测试覆盖问题，145 项或更新后的全部测试通过。
+- 网页控制台 `/dashboard` 的版本号与 `package.json` 一致（重启服务后验证）。
 - typecheck/build 通过，`dist/` 同步。
 - 文档、测试计数、故障排查说明同步。
 - 服务已重启并完成必要的真实请求验证。

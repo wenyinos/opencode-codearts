@@ -24,6 +24,17 @@ import {
 import type { AccountPool } from "./account-pool.js"
 import { OAUTH_DUMMY_KEY, PLUGIN_VERSION, PROVIDER_ID, log } from "./config.js"
 import { refreshWebCredential, startOAuthFlow } from "./oauth.js"
+import {
+  LOG_LEVELS,
+  MAX_SETTING_CONCURRENCY,
+  MAX_SETTING_COOLDOWN_SEC,
+  MAX_SETTING_QUEUE,
+  effectiveSettings,
+  loadSettings,
+  saveSettings,
+  settingsFilePath,
+  type ConsoleSettings,
+} from "./settings.js"
 import { usageFromStatistics, type UsageReport } from "./usage.js"
 import { claimDailyWelfare, fetchAccountUsage, fetchDailyWelfare, type DailyWelfare } from "./welfare.js"
 
@@ -34,6 +45,8 @@ export interface WebConsoleOptions {
   hostname: string
   upstreamBase: string
   accountPool: AccountPool
+  /** Called after settings are saved so the proxy can apply them live. */
+  onSettingsChange?: () => void
 }
 
 interface FlowState {
@@ -120,6 +133,7 @@ export class WebConsole {
   private readonly hostname: string
   private readonly upstreamBase: string
   private readonly accountPool: AccountPool
+  private readonly onSettingsChange?: () => void
   private readonly csrf = randomBytes(16).toString("hex")
   private readonly flows = new Map<string, FlowState>()
   private readonly stateCache = new Map<string, CachedState>()
@@ -131,6 +145,7 @@ export class WebConsole {
     this.hostname = options.hostname
     this.upstreamBase = options.upstreamBase
     this.accountPool = options.accountPool
+    this.onSettingsChange = options.onSettingsChange
   }
 
   /** Handle a console route; returns false when the path belongs elsewhere. */
@@ -230,6 +245,87 @@ export class WebConsole {
       const results = await this.claim(accountId)
       jsonResponse(res, 200, results)
       return
+    }
+    if (pathname === "/api/console/settings" && req.method === "PATCH") {
+      const body = await readJson(req)
+      if (!body) return jsonResponse(res, 400, { error: "invalid json" })
+      const next: ConsoleSettings = { ...loadSettings(this.env) }
+      const has = (key: string): boolean => Object.prototype.hasOwnProperty.call(body, key)
+
+      if (has("transportEncrypt")) {
+        if (body.transportEncrypt === null || body.transportEncrypt === "") {
+          delete next.transportEncrypt
+        } else if (typeof body.transportEncrypt !== "boolean") {
+          return jsonResponse(res, 400, { error: "transportEncrypt 必须为布尔值或 null" })
+        } else {
+          next.transportEncrypt = body.transportEncrypt
+        }
+      }
+      if (has("maxConcurrency")) {
+        const value = body.maxConcurrency
+        if (value === null || value === "") delete next.maxConcurrency
+        else {
+          const n = Number(value)
+          if (!Number.isInteger(n) || n < 1 || n > MAX_SETTING_CONCURRENCY) {
+            return jsonResponse(res, 400, {
+              error: `默认并发必须在 1–${MAX_SETTING_CONCURRENCY} 之间`,
+            })
+          }
+          next.maxConcurrency = n
+        }
+      }
+      if (has("maxQueue")) {
+        const value = body.maxQueue
+        if (value === null || value === "") delete next.maxQueue
+        else {
+          const n = Number(value)
+          if (!Number.isInteger(n) || n < 0 || n > MAX_SETTING_QUEUE) {
+            return jsonResponse(res, 400, { error: `排队上限必须在 0–${MAX_SETTING_QUEUE} 之间` })
+          }
+          next.maxQueue = n
+        }
+      }
+      if (has("queueCooldownSec")) {
+        const value = body.queueCooldownSec
+        if (value === null || value === "") delete next.queueCooldownSec
+        else {
+          const n = Number(value)
+          if (!Number.isInteger(n) || n < 0 || n > MAX_SETTING_COOLDOWN_SEC) {
+            return jsonResponse(res, 400, {
+              error: `冷却秒数必须在 0–${MAX_SETTING_COOLDOWN_SEC} 之间`,
+            })
+          }
+          next.queueCooldownSec = n
+        }
+      }
+      for (const key of ["anthropicModel", "visionModel"] as const) {
+        if (!has(key)) continue
+        const value = body[key]
+        if (value === null || value === "") {
+          delete next[key]
+          continue
+        }
+        if (typeof value !== "string") {
+          return jsonResponse(res, 400, { error: `${key} 必须为字符串` })
+        }
+        const model = value.trim().replace(/^codearts\//, "")
+        if (!model) delete next[key]
+        else next[key] = model
+      }
+      if (has("logLevel")) {
+        const value = body.logLevel
+        if (value === null || value === "") delete next.logLevel
+        else if (typeof value !== "string" || !LOG_LEVELS.includes(value as (typeof LOG_LEVELS)[number])) {
+          return jsonResponse(res, 400, { error: `logLevel 必须是 ${LOG_LEVELS.join("/")}` })
+        } else {
+          next.logLevel = value as (typeof LOG_LEVELS)[number]
+        }
+      }
+      if (!saveSettings(next, this.env)) {
+        return jsonResponse(res, 500, { error: "设置保存失败" })
+      }
+      this.onSettingsChange?.()
+      return jsonResponse(res, 200, { ok: true })
     }
     const accountMatch = pathname.match(/^\/api\/console\/accounts\/([^/]+)(?:\/(refresh))?$/)
     if (accountMatch) {
@@ -353,6 +449,7 @@ export class WebConsole {
       })
     }
     const port = this.port()
+    const settings = effectiveSettings(this.env)
     return {
       version: PLUGIN_VERSION,
       provider: PROVIDER_ID,
@@ -361,7 +458,16 @@ export class WebConsole {
         anthropic_base_url: `http://${this.hostname}:${port}/anthropic`,
         api_key: OAUTH_DUMMY_KEY,
         upstream: this.upstreamBase,
-        default_max_concurrent: DEFAULT_ACCOUNT_MAX_CONCURRENT,
+        default_max_concurrent: settings.maxConcurrency,
+        max_queue: settings.maxQueue,
+        queue_cooldown_sec: settings.queueCooldownSec,
+        anthropic_model: settings.anthropicModel,
+        vision_model: settings.visionModel,
+        log_level: settings.logLevel,
+        transport_encrypt: settings.transportEncrypt.enabled,
+        transport_encrypt_source: settings.transportEncrypt.source,
+        proxy_port: port,
+        settings_file: settingsFilePath(this.env),
       },
       accounts: views,
       file: accountsFileSummary(),
@@ -452,6 +558,7 @@ const PAGE_TEMPLATE = `<!doctype html>
   .muted { color:var(--muted); }
   .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; }
   input[type=text],input[type=password],input[type=number] { background:transparent; color:inherit; border:1px solid var(--line); border-radius:7px; padding:6px 8px; font-size:13px; }
+  select { background:transparent; color:inherit; border:1px solid var(--line); border-radius:7px; padding:6px 8px; font-size:13px; }
   input[type=number] { width:58px; }
   button { background:var(--accent); color:#fff; border:0; border-radius:7px; padding:7px 12px; font-size:13px; cursor:pointer; }
   button.secondary { background:transparent; color:var(--accent); border:1px solid var(--accent); }
@@ -470,6 +577,8 @@ const PAGE_TEMPLATE = `<!doctype html>
   .hint { font-size:12px; color:var(--muted); margin-top:8px; }
   .claim-result { margin-top:12px; font-size:13px; }
   .claim-result div { padding:3px 0; }
+  .footer { margin-top:24px; padding-top:14px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; text-align:center; }
+  .footer a { color:var(--accent); text-decoration:none; }
 </style>
 </head>
 <body>
@@ -485,6 +594,36 @@ const PAGE_TEMPLATE = `<!doctype html>
       <tr><th>API Key</th><td class="mono" id="api-key"></td></tr>
       <tr><th>说明</th><td class="muted">API Key 只是本地代理的占位值，代理不校验；请勿把 17228 暴露到公网。</td></tr>
     </table>
+  </div>
+
+  <div class="card">
+    <h2>运行设置</h2>
+    <div class="form-grid">
+      <label class="field">默认每账号并发<input type="number" id="set-max-concurrency" min="1" max="16"></label>
+      <label class="field">排队上限<input type="number" id="set-max-queue" min="0" max="1000"></label>
+      <label class="field">排队冷却（秒）<input type="number" id="set-cooldown" min="0" max="300"></label>
+      <label class="field">Anthropic 模型<input type="text" id="set-anthropic" placeholder="glm-5.3-flash"></label>
+      <label class="field">视觉回落模型<input type="text" id="set-vision" placeholder="glm-5.3-flash"></label>
+      <label class="field">日志级别
+        <select id="set-log-level">
+          <option value="">跟随环境变量/默认</option>
+          <option value="debug">debug</option>
+          <option value="info">info</option>
+          <option value="warn">warn</option>
+          <option value="error">error</option>
+        </select>
+      </label>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <label class="switch"><input type="checkbox" id="set-transport"><span class="slider"></span></label>
+      <span>传输加密（SM4-GCM，仅 OpenAI <code>/v2/chat/completions</code>）</span>
+      <span class="muted" id="set-transport-source"></span>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="settings-save">保存设置</button>
+      <span class="muted" id="settings-state"></span>
+    </div>
+    <div class="hint">端口需通过 <code>CODEARTS_PROXY_PORT</code> 修改并重启；其余设置保存后对新请求生效。留空表示跟随环境变量/默认值；加密失败会自动回退明文。</div>
   </div>
 
   <div class="card">
@@ -523,6 +662,7 @@ const PAGE_TEMPLATE = `<!doctype html>
     <div class="row" style="margin-top:12px"><button id="aksk-add">添加 AK/SK 账号</button></div>
     <div class="hint">AK/SK 账号可用于聊天和查询积分，但不能领取每日签到（福利接口需要 OAuth 的 web token）。</div>
   </div>
+  <div class="footer">开源仓库：<a href="https://github.com/wenyinos/opencode-codearts" target="_blank" rel="noreferrer">github.com/wenyinos/opencode-codearts</a> · MIT</div>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -572,6 +712,14 @@ async function load() {
   $("openai-base").innerHTML = esc(data.config.openai_base_url) + '<span class="copy" data-copy="' + esc(data.config.openai_base_url) + '">复制</span>';
   $("anthropic-base").innerHTML = esc(data.config.anthropic_base_url) + '<span class="copy" data-copy="' + esc(data.config.anthropic_base_url) + '">复制</span>';
   $("api-key").innerHTML = esc(data.config.api_key) + '<span class="copy" data-copy="' + esc(data.config.api_key) + '">复制</span>';
+  $("set-max-concurrency").value = data.config.default_max_concurrent;
+  $("set-max-queue").value = data.config.max_queue;
+  $("set-cooldown").value = data.config.queue_cooldown_sec;
+  $("set-anthropic").value = data.config.anthropic_model;
+  $("set-vision").value = data.config.vision_model;
+  $("set-log-level").value = data.config.log_level;
+  $("set-transport").checked = data.config.transport_encrypt;
+  $("set-transport-source").textContent = data.config.transport_encrypt_source === "console" ? "控制台设置" : "环境变量";
   const tbody = $("accounts");
   tbody.innerHTML = "";
   for (const a of data.accounts) {
@@ -615,6 +763,33 @@ async function load() {
   document.querySelectorAll(".copy").forEach(el => el.addEventListener("click", async () => { try { await navigator.clipboard.writeText(el.dataset.copy); toast("已复制"); } catch { toast("复制失败"); } }));
 }
 $("refresh-state").addEventListener("click", () => load().catch(e => toast(String(e))));
+$("set-transport").addEventListener("change", async (ev) => {
+  const checked = ev.target.checked;
+  try {
+    await api("/api/console/settings", { method: "PATCH", body: JSON.stringify({ transportEncrypt: checked }) });
+    toast(checked ? "传输加密已开启（新请求生效）" : "传输加密已关闭（新请求生效）");
+    load();
+  } catch (e) {
+    ev.target.checked = !checked;
+    toast(String(e));
+  }
+});
+$("settings-save").addEventListener("click", async () => {
+  const num = (id) => { const v = $(id).value.trim(); return v === "" ? null : Number(v); };
+  try {
+    await api("/api/console/settings", { method: "PATCH", body: JSON.stringify({
+      maxConcurrency: num("set-max-concurrency"),
+      maxQueue: num("set-max-queue"),
+      queueCooldownSec: num("set-cooldown"),
+      anthropicModel: $("set-anthropic").value.trim(),
+      visionModel: $("set-vision").value.trim(),
+      logLevel: $("set-log-level").value,
+    })});
+    $("settings-state").textContent = "已保存";
+    toast("运行设置已保存");
+    load();
+  } catch (e) { toast(String(e)); }
+});
 $("oauth-start").addEventListener("click", async () => {
   const win = window.open("about:blank", "_blank");
   try {

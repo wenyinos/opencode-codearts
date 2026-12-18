@@ -34,10 +34,19 @@ export declare class CodeArtsProxy {
     private readonly gate;
     private readonly accountPool;
     private readonly webConsole;
+    private readonly optionMaxConcurrency?;
+    private readonly optionMaxQueue?;
+    private readonly optionCooldownMs?;
     private server;
     /** SM4-GCM session keys, one per account (STS credentials differ). */
     private readonly transportKeys;
     constructor(options?: CodeArtsProxyOptions);
+    /**
+     * Apply persisted console settings to the live proxy: log level, default
+     * per-account concurrency, queue limits and cooldown. Per-account overrides
+     * remain in accounts.json; this only changes the defaults.
+     */
+    private applySettings;
     start(): Promise<void>;
     stop(): Promise<void>;
     getPort(): number;
@@ -54,6 +63,8 @@ export declare class CodeArtsProxy {
      */
     private transportKeyFor;
     private forwardChat;
+    /** Vision fallback model from console settings, merged into the env. */
+    private visionEnv;
     /** Pick the CodeArts model for an Anthropic request. */
     private anthropicModel;
     private anthropicError;

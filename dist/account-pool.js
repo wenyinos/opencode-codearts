@@ -28,6 +28,12 @@ export class AccountPool {
         this.queueLimit = options.maxQueue ?? maxQueue(env);
         this.defaultMaxConcurrent = options.defaultMaxConcurrent ?? DEFAULT_ACCOUNT_MAX_CONCURRENT;
     }
+    setDefaultMaxConcurrent(maxConcurrent) {
+        this.defaultMaxConcurrent = Math.max(1, Math.floor(maxConcurrent));
+    }
+    setQueueLimit(maxQueue) {
+        this.queueLimit = Math.max(0, Math.floor(maxQueue));
+    }
     /** Refresh expired OAuth records and return all usable candidates. */
     async candidates() {
         const file = loadAccounts(this.env);

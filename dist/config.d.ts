@@ -89,6 +89,9 @@ export declare const CATALOG: Record<string, ModelInfo>;
 export declare function opencodeConfigDir(): string;
 /** Directory for this plugin's own state (no credentials are stored here). */
 export declare function pluginDataDir(): string;
+export type LogLevel = "debug" | "info" | "warn" | "error";
+/** Apply the web-console log level without restarting the process. */
+export declare function setLogLevelOverride(level: LogLevel | null): void;
 export declare const log: {
     debug(...args: unknown[]): void;
     info(...args: unknown[]): void;

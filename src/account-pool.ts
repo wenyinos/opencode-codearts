@@ -59,8 +59,8 @@ const AUTH_UNHEALTHY_MS = 5 * 60_000
 export class AccountPool {
   private readonly env: NodeJS.ProcessEnv
   private readonly fetcher: AccountPoolFetcher
-  private readonly queueLimit: number
-  private readonly defaultMaxConcurrent: number
+  private queueLimit: number
+  private defaultMaxConcurrent: number
   private readonly active = new Map<string, number>()
   private readonly unhealthyUntil = new Map<string, number>()
   private readonly refreshing = new Map<string, Promise<PooledAccount | null>>()
@@ -74,6 +74,14 @@ export class AccountPool {
     this.fetcher = options.fetcher ?? fetch
     this.queueLimit = options.maxQueue ?? maxQueue(env)
     this.defaultMaxConcurrent = options.defaultMaxConcurrent ?? DEFAULT_ACCOUNT_MAX_CONCURRENT
+  }
+
+  setDefaultMaxConcurrent(maxConcurrent: number): void {
+    this.defaultMaxConcurrent = Math.max(1, Math.floor(maxConcurrent))
+  }
+
+  setQueueLimit(maxQueue: number): void {
+    this.queueLimit = Math.max(0, Math.floor(maxQueue))
   }
 
   /** Refresh expired OAuth records and return all usable candidates. */

@@ -149,8 +149,13 @@ export function pluginDataDir() {
     return path.join(opencodeConfigDir(), "opencode-codearts");
 }
 const LEVEL_ORDER = { debug: 10, info: 20, warn: 30, error: 40 };
+let logLevelOverride = null;
+/** Apply the web-console log level without restarting the process. */
+export function setLogLevelOverride(level) {
+    logLevelOverride = level;
+}
 function currentLevel() {
-    const raw = (process.env.CODEARTS_LOG_LEVEL ?? "info").toLowerCase();
+    const raw = (logLevelOverride ?? process.env.CODEARTS_LOG_LEVEL ?? "info").toLowerCase();
     return LEVEL_ORDER[raw] ?? LEVEL_ORDER.info;
 }
 function stringify(value) {

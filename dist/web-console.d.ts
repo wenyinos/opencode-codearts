@@ -7,6 +7,8 @@ export interface WebConsoleOptions {
     hostname: string;
     upstreamBase: string;
     accountPool: AccountPool;
+    /** Called after settings are saved so the proxy can apply them live. */
+    onSettingsChange?: () => void;
 }
 export declare class WebConsole {
     private readonly env;
@@ -15,6 +17,7 @@ export declare class WebConsole {
     private readonly hostname;
     private readonly upstreamBase;
     private readonly accountPool;
+    private readonly onSettingsChange?;
     private readonly csrf;
     private readonly flows;
     private readonly stateCache;
