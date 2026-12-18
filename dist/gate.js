@@ -22,6 +22,10 @@ export class ConcurrencyGate {
         this.cooldownMs = Math.max(0, cooldownMs);
         this.maxQueue = Math.max(0, Math.floor(maxQueue));
     }
+    /** Resize the global limit when the number of enabled accounts changes. */
+    setLimit(limit) {
+        this.limit = Math.max(1, Math.floor(limit));
+    }
     /**
      * Take a slot or wait for one. `admitted` means the caller owes exactly one
      * `release()`; `abandoned` means the signal aborted while queued (no slot was

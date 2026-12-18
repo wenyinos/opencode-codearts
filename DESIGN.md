@@ -5,17 +5,18 @@
 **目标**
 
 1. 用本地代理把华为云码道（CodeArts）模型接入 opencode 与 Claude Code。
-2. 鉴权优先 `CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`（与官方 CLI 同一套）；可选 TUI 网页登录
-   作为模型兜底。不依赖 magpie。
+2. 账号池优先（网页控制台管理的 OAuth / AK-SK），环境变量与 shell profile 作为只读兜底；
+   不依赖 magpie。
 3. 结构和 `opencode-deveco` 对齐：TypeScript + `src/` → `dist/` + 本地代理；
    同时提供 OpenAI 与 Anthropic 两套协议。
 4. 代理默认 **17228**（deveco 是 17128），两者可并存。
 5. 全程直连：不读系统代理；进程里存在 `HTTP(S)_PROXY` 时固定 `NO_PROXY=*`。
+6. 网页控制台 `/dashboard` 提供多账号管理、积分/过期展示和一键签到。
 
 **非目标**
 
-- 不保存 AK/SK 到磁盘；可选的 web 登录凭据保存在 `web-auth.json`（0600）。
-- 早期的可选每日签到已在 1.1.1移除：网页登录态频繁失效，无法可靠自动执行。
+- 环境变量 AK/SK 不落盘；网页控制台录入的账号保存在 `accounts.json`（0600）。
+- 早期的自动 Cookie 签到已移除；现在只有网页控制台的手动签到（且仅 OAuth 账号）。
 - 不实现 DevEco 专有的 `exitSessionQueue`、真实姓名/区域门禁。
 
 ## 二、总体架构
@@ -26,10 +27,10 @@ opencode / Claude Code
   │  Anthropic: POST http://127.0.0.1:17228/anthropic/v1/messages
   ▼
 本地代理 CodeArtsProxy
-  │  1. 从 env / shell profile 解析 AK/SK
+  │  1. 从账号池取启用账号（OAuth / AK-SK），env/profile 兜底
   │  2. 协议转换 / 请求体归一化 / 视觉回落
-  │  3. 并发闸门（最多 3 个会话，有界队列 + 冷却）
-  │  4. SDK-HMAC-SHA256 签名
+  │  3. 按账号并发槽位（默认每号 3 个）+ 全局 gate
+  │  4. SDK-HMAC-SHA256 签名（失败自动换号）
   │  5. 直连上游
   ▼
 https://snap-access.cn-north-4.myhuaweicloud.com/api/v2/chat/completions
@@ -48,35 +49,34 @@ https://snap-access.cn-north-4.myhuaweicloud.com/api/v2/chat/completions
 V2 的 `setup` 会先检查 `ctx.provider.transform` 是否存在；V1 用 V1 形状的 ctx 调用
 `setup` 时直接返回，由 `server` 负责。
 
-## 三、认证：AK/SK 优先 + 网页登录兜底
+## 三、认证：账号池优先 + 环境变量兜底
 
 优先级：
 
-1. 进程环境变量 `CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`。
-2. `CODEARTS_ENV_FILE` 指定的文件。
-3. 当前 shell 的 profile（按 `$SHELL` 排序）：
+1. `accounts.json` 中启用中的账号（OAuth / AK-SK），按置顶 → 存储顺序选择。
+2. 进程环境变量 `CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`。
+3. `CODEARTS_ENV_FILE` 指定的文件。
+4. 当前 shell 的 profile（按 `$SHELL` 排序）：
    - zsh：`.zshenv` → `.zprofile` → `.zshrc` → `.zlogin`
    - bash：`.bash_profile` → `.bashrc` → `.profile`
    - fish：`.config/fish/config.fish`
    - sh/dash：`.profile`
    - 每个列表最后都追加其他常见文件，避免 service 与终端 shell 不一致时漏掉变量。
-4. CodeArts TUI 网页登录保存的临时 AK/SK/ST
-   （`~/.config/opencode/opencode-codearts/web-auth.json`，0600）。
-5. `CODEARTS_DISABLE_PROFILE=1` 可关闭第 2、3 步（测试使用）；不影响第 4 步。
+5. 旧 `web-auth.json`（仅迁移前兼容）。
+6. `CODEARTS_DISABLE_PROFILE=1` 可关闭第 3、4 步（测试使用）；不影响账号池。
 
 profile **只读取不执行**，只匹配 `export KEY=value`、`KEY=value`、`set -gx KEY value`。
 可选 `CODEARTS_CLI_SECURITY_TOKEN` 用于临时 STS 凭据；永久 AK/SK 不需要。
 
-网页登录（`src/oauth.ts` + `web-auth.ts`）镜像 CodeArts CLI 的 TUI 流程：
-`CodeArts_Tui` + PKCE + DPoP → 本地回调 → STS `/v1/oauth2/tokens`，保存完整凭据与
-refresh token，可自动续期。AK/SK 存在时**永远优先**使用 AK/SK，因为网页登录态容易过期。
+网页控制台（`src/web-console.ts`）管理账号：
+- OAuth：`startOAuthFlow()`（`CodeArts_Tui` + PKCE + DPoP）→ 本地回调 → STS
+  `/v1/oauth2/tokens` → 保存 `accounts.json`，含 refresh token 与 DPoP 私钥，可自动续期。
+- AK/SK：表单录入，0600 落盘；只用于聊天/积分，不能签到。
+- 环境变量账号不落盘，作为只读虚拟账号 `env` 始终排在最后；旧 `web-auth.json`
+  首次启动迁移为一条 OAuth 账号并备份 `web-auth.json.bak`。
 
-> 实测 TUI OAuth 只返回临时 AK/SK/ST + refresh token，**不返回网页 user token**；
-> 因此它只能作为模型 API 的兜底（早期的每日签到依赖浏览器 Cookie，已随该功能移除）。
-
-这样设计的原因：代理可能由 systemd 或 opencode 后台 service 启动，进程环境里没有用户
-终端导出的变量。profile 兜底让变量“手动设置一次”即可长期生效；网页登录则给没有
-AK/SK 的机器一个可用的模型通道。
+> 实测 TUI OAuth 返回临时 AK/SK/ST + refresh token；福利中心签到需要
+> `x-auth-token`（web/STS token）+ AK/SK 签名双要素，因此只有 OAuth 账号能签到。
 
 ## 四、请求签名
 
@@ -158,11 +158,17 @@ CLI 26.12.5 相对 26.11.33 未改协议头集合与端点（仅新增内部的 
 | `GET /v2/models`（或 `/models`） | 实时拉 `/v1/model/builtin`，失败回退快照/静态目录；每个模型带全部上游字段 |
 | `GET /models/<id>` 等 | 单个模型的完整记录（含 `upstream` 原始对象） |
 | `GET /usage` | 签名 GET `/snap-manager/v1/statistics/plugin`，映射为积分窗口（含 `remaining` 剩余额度） |
-| `GET /login` | 启动 TUI 网页登录，返回 `login_url`；回调后保存 `web-auth.json` |
-| `GET /logout` | 清除网页登录态（不影响 AK/SK） |
-| `GET /status` | `{ configured, ak, source, source_file, missing, base_url, anthropic_base_url, models, web_auth }` |
+| `GET /dashboard` | 多账号网页控制台；`GET /` 302 到这里 |
+| `GET /api/console/state` | 账号、积分、过期时间、API Key、Base URL |
+| `POST /api/console/oauth/start` / `GET .../oauth/status` | 启动/轮询 OAuth 登录 |
+| `POST /api/console/accounts/aksk` / `PATCH/DELETE .../<id>` | 新增/启停/置顶/并发上限/删除 |
+| `POST /api/console/claim` | 一键签到所有启用 OAuth 账号 |
+| `GET /status` | `{ configured, ak, source, source_file, missing, base_url, anthropic_base_url, models, accounts }` |
 | `GET /health` | `{ ok: true }` |
-| `GET /login`、`/logout` | `410` + “请设置 CODEARTS_CLI_AK/SK”说明（明确没有网页登录） |
+
+> 旧的 `GET /login`、`GET /logout` 已移除；登录统一走 `/dashboard`（`npm run login`
+> 仍可作为命令行 OAuth 入口）。控制台页面要求 Host 为本机，修改类 API 必须带
+> 页面注入的 CSRF token。
 
 流式处理：
 
@@ -174,23 +180,26 @@ CLI 26.12.5 相对 26.11.33 未改协议头集合与端点（仅新增内部的 
 端口冲突：如果目标端口已被**本代理**的另一个实例占用（systemd 服务 + 手动 `start:proxy`），
 `startProxy()` 会探测 `/status` 的 `provider` 字段并直接复用，不再让插件加载失败。
 
-### 并发闸门（对齐 deveco）
+### 并发闸门与账号池
 
-CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041`。`src/gate.ts` 的
-`ConcurrencyGate` 与 `opencode-deveco/src/proxy.ts` 同款语义：
+CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041`。代理分两层：
 
-- `CODEARTS_MAX_CONCURRENCY`（默认 3）：同时打到上游的 chat 数量。
-- `CODEARTS_MAX_QUEUE`（默认 3）：等待队列上限；再超出立即 429
-  `codearts_queue_full` + `Retry-After: 1`。
-- `CODEARTS_QUEUE_COOLDOWN_SEC`（默认 1）：排队请求获准后先等冷却，再调用上游。
-- 客户端在排队期间断开 → `abandoned`，立即出队且不占槽位。
+- `src/account-pool.ts`：**按账号**的并发槽位（默认每号 3，网页可逐号调 1–16）。
+  - 候选顺序：置顶 → `accounts.json` 顺序 → 环境变量兜底；
+  - 跳过停用、`stale`、冷却中的账号；OAuth 到期前自动 `refreshWebCredential()`；
+  - 账号满额自动分流到下一个；所有账号都满才排队（`CODEARTS_MAX_QUEUE`，默认 3），
+    队列满返回 429 `codearts_queue_full`；
+  - 401/403、`APIG.0301`、签名错误、`TM.000010051`（无权调用模型）→ 标记冷却并切换；
+  - `TM.00001041`（会话配额耗尽）→ 该账号 30 秒避让并尝试换号；全部不可用才 429
+    `codearts_concurrency_limit`。
+- `src/gate.ts` 的 `ConcurrencyGate`：全局总闸，上限设为所有启用账号并发之和
+  （单账号时仍等价于 3），负责队列/冷却/取消语义。
 - 槽位在**上游响应完全结束**后才 `release()`，覆盖正常、流中断、fetch 失败所有路径。
-- 若仍撞上上游 `TM.00001041`（其他 CLI/IDE 占用会话），读取错误体并改写为 429
-  `codearts_concurrency_limit`。
+- 元数据请求（`/status`、`/models`、`/usage`、`/dashboard`）不占并发槽位。
 - 会话复用：客户端 `x-session-id` 或请求体 `prompt_cache_key` 会映射为上游
   `x-ot-session-id` / `user-session-id` 并参与签名；同一会话切换模型只占一个上游会话，
   避免切 3 次模型就把 3 个会话额度耗尽。
-- OpenAI 与 Anthropic 两条路径共用同一个闸门；元数据请求不经过闸门。
+- OpenAI 与 Anthropic 两条路径共用账号池与闸门。
 
 ### 直连策略
 
@@ -296,13 +305,17 @@ CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041
 src/
 ├── index.ts              两种插件形态的默认导出
 ├── plugin.ts             V1 config hook + V2 setup + 代理生命周期
-├── proxy.ts              本地 HTTP 代理（OpenAI/Anthropic、闸门、签名、模型、用量）
+├── proxy.ts              本地 HTTP 代理（OpenAI/Anthropic、闸门、签名、模型、用量、控制台路由）
 ├── config.ts             provider/端点/端口/静态目录/闸门参数/日志
-├── credentials.ts        env → CODEARTS_ENV_FILE → shell profile → web login 解析
+├── credentials.ts        账号池 → env → CODEARTS_ENV_FILE → shell profile → 旧 web login
+├── accounts.ts           多账号存储/迁移/CRUD（accounts.json 0600）
+├── account-pool.ts       每账号并发槽位、选择、热备冷却/切换
+├── welfare.ts            福利中心每日签到 + 账号积分统计
+├── web-console.ts        /dashboard 页面、控制台 API、CSRF/Host 校验
 ├── oauth.ts              TUI OAuth（CodeArts_Tui + PKCE + DPoP）
-├── web-auth.ts           网页登录持久化、刷新、状态
-├── login-cli.ts          npm run login
-├── gate.ts               并发闸门（上限 + 有界队列 + 冷却）
+├── web-auth.ts           旧单账号网页登录持久化、刷新、状态（迁移兜底）
+├── login-cli.ts          npm run login（写入账号池 + 旧 web-auth）
+├── gate.ts               全局并发闸门（上限 + 有界队列 + 冷却）
 ├── signing.ts            SDK-HMAC-SHA256（WebCrypto）
 ├── transport-security.ts 可选 SM4-GCM 传输加密（P-256 交换、请求加密、SSE 解密）
 ├── normalize.ts          OpenAI 请求体归一化
@@ -316,7 +329,7 @@ src/
 ├── proxy-cli.ts          独立运行代理（npm run start:proxy）
 ├── daemon.ts             supervisor（npm start）
 ├── print-provider.ts     输出 opencode provider 配置
-└── *.test.ts             vitest（117 项）
+└── *.test.ts             vitest（140 项）
 scripts/
 ├── opencode-codearts.service
 ├── com.opencode-codearts.proxy.plist
@@ -330,10 +343,12 @@ scripts/
 | 维度 | opencode-deveco | opencode-codearts |
 | --- | --- | --- |
 | 运行形态 | 本地代理 + 可选插件 | 本地代理 + 可选插件（独立代理为主） |
-| 鉴权 | 浏览器登录 + jwtToken 文件 + Bearer | AK/SK 优先；可选 TUI web 登录兜底 |
+| 鉴权 | 浏览器登录 + jwtToken 文件 + Bearer | 多账号池（OAuth / AK-SK，网页管理）+ env 兜底 |
 | 请求 | 注入 Bearer，无签名 | SDK-HMAC-SHA256 签名 |
 | 代理端口 | 17128 | **17228** |
-| 并发闸门 | `ConcurrencyGate`，默认 1 | `ConcurrencyGate`，默认 **3**（账号上限） |
+| 并发闸门 | `ConcurrencyGate`，默认 1 | 每账号默认 **3** + 全局 gate（总和） |
+| 热备/分流 | 无 | 401/403/配额耗尽自动换号；账号满额分流 |
+| 网页控制台 | 宿主设置卡片 | `/dashboard`（多账号、积分、过期、签到） |
 | 队列/冷却/429 | 有 | 有（同名语义） |
 | OpenAI 归一化 | 有 | 有（developer/max_tokens/tool_choice/effort） |
 | 视觉回落 | 有 | 有（按目录 `supports_images`） |
@@ -342,7 +357,7 @@ scripts/
 | 模型目录/快照 | 有 | 有 |
 | 用量 | magpie hook | `GET /usage` |
 | 守护/自启脚本 | systemd/launchd/Windows | systemd/launchd/Windows |
-| 凭据存储 | jwt.json | AK/SK 不落盘；可选 web 登录 `web-auth.json`（0600） |
+| 凭据存储 | jwt.json | 控制台账号 `accounts.json`（0600）；env AK/SK 不落盘 |
 | 依赖 | undici（代理环境） | `sm-crypto-v2`（SM4-GCM）+ WebCrypto + 全局 fetch；`@opencode-ai/plugin` 仅 devDependencies 类型检查 |
 
 **有意保留的差异**
@@ -353,10 +368,14 @@ scripts/
 
 ## 十二、测试
 
-`npm test`（vitest，117 项）：
+`npm test`（vitest，140 项）：
 
 - 签名：SHA-256/HMAC 已知向量、canonical request 布局、固定时间戳的确定性、security token。
 - 凭据：env 组合、掩码、zsh/bash/fish/sh 的 profile 顺序与 `set -gx` 解析。
+- 账号：AK/SK 增删改、0600 权限、OAuth 去重、开关/置顶/并发上限、legacy `web-auth` 迁移。
+- 账号池：每账号并发分流、队列满、停用/置顶、热备冷启、env 兜底、总容量。
+- 签到/积分：活动筛选、`USER_LOGIN`/`CREDIT`、成功/已领/40001、AK-SK 不可签到、积分解析。
+- 控制台：页面、state、CSRF/Host 校验、AK/SK 增删改、无 OAuth 时的签到提示。
 - 模型：builtin 解析、VL/禁用过滤、去重、快照读写、旧快照补全、全部上游字段保留、用户配置合并。
 - 用量：总积分优先、空桶丢弃、`limit - remain` 兜底、剩余额度（`remaining`）映射、业务错误码。
 - 闸门：上限、排队、队列满、排队取消、冷却。
@@ -365,9 +384,9 @@ scripts/
 - Anthropic：请求/响应转换、thinking、tool calls、流式事件、紧凑 `data:` 解析。
 - 传输加密：开关解析、key 有效期、SM4-GCM 请求往返（AAD/iv/tag）、P-256 协商派生、
   加密 SSE 逐帧解密；代理侧覆盖加密请求 + 加密响应 + 明文回退。
-- 代理：`/status`、缺少凭据 401、web 登录状态/logout、签名转发、SSE 透传、实时模型、
+- 代理：`/status`、缺少凭据 401、移除 `/login`/`/logout`、签名转发、SSE 透传、实时模型、
   `/models/<id>`、用量、并发串行化、队列满 429、`TM.00001041` → 429、上下文超长提示、
-  视觉回落、Anthropic。
+  视觉回落、Anthropic、跨账号 401 热备切换、双账号并发分流。
 - 响应归一化：reasoning-only 回填 `content`、`<|message_end|>` 清理、缺 `finish_reason`
   补 `stop` / `tool_calls`、`max_tokens` 截断到模型输出上限。
 - 会话复用：`x-session-id` 优先、`prompt_cache_key` 兜底，两者都写入上游
@@ -391,7 +410,10 @@ scripts/
   `glm → openpangu → kimi → deepseek` 均正常且上下文共用；
 - ZCode provider 级：openpangu 原始 reasoning-only 请求已回填正文；同会话 4 模型切换
   全部 200，无 429；
-- TUI 网页登录（`CodeArts_Tui` + PKCE + DPoP）→ 保存 `web-auth.json`；
-- 清空 AK/SK/profile 后，`/status` 显示 `source: "web"`，`/models` 实时列表正常；
-- 早期可选每日签到（Cookie + timer）实测可领取两个活动，但网页登录态次日即失效，
-  无法可靠自动执行，已在 1.1.1移除。
+- `GET /dashboard` → 200，页面含账号表、一键签到、API Key / Base URL；`GET /` 302；
+  `/api/console/state` → 账号积分/过期时间；无 CSRF 的写请求 403；
+- OAuth 登录（`CodeArts_Tui` + PKCE + DPoP）→ 保存到 `accounts.json`；旧
+  `web-auth.json` 启动时迁移为 OAuth 账号；
+- 清空账号后，`/status` 显示 env 兜底账号，`/models` 实时列表正常；
+- 一键签到：OAuth 账号逐号领取；AK/SK 账号返回“不支持签到”；
+- 账号池：两个账号各 1 并发时两个请求都 200；首个账号 401 时自动切到第二个。

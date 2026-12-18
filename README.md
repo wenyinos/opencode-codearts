@@ -3,16 +3,24 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![OpenCode plugin](https://img.shields.io/badge/OpenCode-plugin-blue)](https://opencode.ai)
 ![no magpie](https://img.shields.io/badge/magpie-not%20required-lightgrey)
-![tests](https://img.shields.io/badge/tests-117%20passing-success)
+![tests](https://img.shields.io/badge/tests-140%20passing-success)
 
 把[华为云码道 CodeArts（代码智能体）](https://www.huaweicloud.com/product/codearts.html)
 的模型接入 opencode / Claude Code：
 
-- **AK/SK 优先**：读取 `CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`；可选 TUI 网页登录作为模型兜底。
+- **多账号 + 网页控制台**：打开 `http://127.0.0.1:17228/dashboard`，可添加多个 OAuth
+  账号和 AK/SK 账号；每个账号独立启停、置顶、设置并发上限，并显示剩余积分、过期时间、
+  今日签到状态。环境变量 / shell profile 作为只读兜底账号。
+- **热备切换**：某个账号返回 401/403、签名失败或会话配额耗尽时，自动切换到下一个启用
+  账号重试；OAuth 账号到期前自动刷新，刷新永久失败才标记为需重新登录。
+- **一键签到**：控制台上的按钮会遍历所有启用的 OAuth 账号，串行领取福利中心每日签到，
+  逐号显示「成功 +积分 / 今日已领 / 失败原因」。
 - **本地代理**：默认 `127.0.0.1:17228`，同时提供 OpenAI 与 Anthropic 两套接口。
 - **直连**：不读取系统代理；进程里存在 `HTTP(S)_PROXY` 时固定 `NO_PROXY=*`。
-- **凭据处理**：AK/SK 不落盘；可选 web 登录保存在 `web-auth.json`（0600）。
-- **并发闸门**：对齐 `opencode-deveco`，最多 3 个并发会话，排队/429/冷却。
+- **凭据处理**：AK/SK 不落盘到环境变量；控制台账号保存在 `accounts.json`（0600），
+  旧的单账号 `web-auth.json` 会自动迁移。
+- **并发分发**：每个账号默认最多 3 个并发会话（可逐号调整 1–16），该账号满额后自动
+  分流到其他账号；所有账号都满时才排队/429。
 - **会话复用**：ZCode 的 `x-session-id` 与 opencode 的 `prompt_cache_key` 会映射到上游
   `x-ot-session-id` / `user-session-id`；同一会话切模型不会重复占用 3 个上游会话。
 - **响应兜底**：openpangu 把最终回答写进 `reasoning_content` 时自动回填正文；清理
@@ -63,18 +71,19 @@ codearts models
 - 指定其他文件：`export CODEARTS_ENV_FILE=/path/to/file`
 - 关闭兜底：`export CODEARTS_DISABLE_PROFILE=1`
 
-### 认证优先级（AK/SK 优先）
+### 认证优先级（账号池优先，环境变量兜底）
 
-1. 进程环境变量 `CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`
-2. shell profile（上一节）
-3. **CodeArts TUI 网页登录**（可选兜底）：`npm run login` 或 `GET /login`
+1. 控制台里**启用中**的账号，按「置顶 → 顺序」选择（OAuth / AK/SK 各自独立开关）。
+2. 进程环境变量 `CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`。
+3. shell profile（上一节）。
+4. 旧版单账号 `web-auth.json`（仅迁移前兜底）。
 
-网页登录只在前两步都拿不到 AK/SK 时使用，因为登录态会过期；AK/SK 存在时永远优先。
-登录结果保存在 `~/.config/opencode/opencode-codearts/web-auth.json`（0600），
-包含临时 AK/SK/ST、refresh token 和 DPoP 私钥，可自动续期。
+OAuth 账号保存在 `~/.config/opencode/opencode-codearts/accounts.json`（0600），
+包含临时 AK/SK/ST、refresh token 和 DPoP 私钥；到期前自动刷新。旧的
+`web-auth.json` 会在首次启动时迁移为一条 OAuth 账号并备份为 `web-auth.json.bak`。
 
-> 早期版本提供过可选的每日签到（Cookie 导入 + systemd timer）；因网页登录态频繁失效、
-> 无法可靠自动执行，该功能已在 1.1.1中移除。
+> 早期的可选每日签到（Cookie 导入 + systemd timer）已在 1.1.1 移除；现在改为网页控制台
+> 里的手动「一键签到」，仍然只支持 OAuth 账号（福利接口需要 web token + AK/SK 签名）。
 
 ## 用法一：独立本地代理（推荐，不需要插件列表）
 
@@ -285,6 +294,25 @@ HuggingFace / ModelScope 的官方 `config.json` 与 safetensors 统计核对参
 **视觉回落**：文本模型收到新图片时自动转发到 `CODEARTS_VISION_MODEL`（默认
 `glm-5.3-flash`）；历史图片会被替换为文本占位符，避免后续文本轮次报错。
 
+## 网页控制台
+
+浏览器打开 <http://127.0.0.1:17228/dashboard>（`GET /` 会 302 重定向到这里）。
+页面只绑定 `127.0.0.1`，要求 Host 为本机，修改类 API 必须携带页面注入的 CSRF token。
+
+- **接入信息**：OpenAI Base URL、Anthropic Base URL、API Key。API Key 是本地占位值
+  `opencode-oauth-dummy-key`，代理不校验；不要把 17228 暴露到公网。
+- **账号**：OAuth / AK/SK / 环境变量（只读兜底）三类；每个账号有独立的启用开关、置顶、
+  并发上限（1–16，默认 3）、剩余积分（总/基础/赠送/按需）、过期时间、今日签到状态。
+- **添加 OAuth**：点「登录新账号」打开华为云授权页（PKCE + DPoP），回调完成后自动保存；
+  同一用户重复登录会更新原账号，不同用户会新增账号。
+- **添加 AK/SK**：表单支持备注与可选 Security Token；SK 永不回显。
+- **一键签到**：遍历所有启用中的 OAuth 账号串行领取，逐号显示成功/今日已领/失败原因。
+  AK/SK 账号不能签到（福利接口需要 web token + AK/SK 签名双要素）。
+- **热备与分流**：某个账号 401/403、签名失败或会话配额耗尽时自动切换下一个启用账号；
+  单账号超过并发上限时自动分流到其他账号，所有账号都满才排队/429。
+- **即时生效**：账号开关、置顶、并发上限写入 `accounts.json`（0600），改完立即影响
+  新请求，不需要重启代理。
+
 ## 本地代理接口
 
 默认 `http://127.0.0.1:17228`，刻意避开 `opencode-deveco` 的 `17128`：
@@ -296,10 +324,16 @@ HuggingFace / ModelScope 的官方 `config.json` 与 safetensors 统计核对参
 | `GET /models` | OpenAI 风格模型列表 + 全部上游字段（实时失败时回退缓存） |
 | `GET /models/<id>` | 单个模型的完整记录（含 `upstream` 原始对象） |
 | `GET /usage` | 积分套餐用量（含 `remaining` / `display_remaining` 剩余额度） |
-| `GET /login` | 启动 CodeArts TUI 网页登录，返回 `login_url` |
-| `GET /logout` | 清除网页登录态（不影响 AK/SK） |
-| `GET /status` | `{ configured, ak, source, web_auth, ... }`，不泄露 SK |
+| `GET /dashboard` | 多账号网页控制台（`GET /` 302 到这里） |
+| `GET /api/console/state` | 控制台状态：账号、积分、过期时间、API Key/Base URL |
+| `POST /api/console/oauth/start` / `GET .../oauth/status` | 启动/轮询 OAuth 登录 |
+| `POST /api/console/accounts/aksk` | 新增 AK/SK 账号 |
+| `PATCH/DELETE /api/console/accounts/<id>` | 启停/置顶/并发上限/删除 |
+| `POST /api/console/claim` | 一键签到所有启用 OAuth 账号 |
+| `GET /status` | `{ configured, ak, source, accounts, ... }`，不泄露 SK |
 | `GET /health` | 存活检查 |
+
+> 旧的 `GET /login`、`GET /logout` 已移除：登录与登出统一由 `/dashboard` 管理。
 
 查询剩余额度：
 
@@ -310,7 +344,7 @@ curl -s http://127.0.0.1:17228/usage \
 
 `display` 保留“已用 / 总额”语义；`remaining` 是原始 `package_credit_remain`，缺失时用 `limit - used` 兜底。
 
-### 并发限制（对齐 deveco 的闸门）
+### 并发分发与热备
 
 CodeArts 每个账号**最多 3 个并发会话**，第 4 个会被上游直接拒绝：
 
@@ -318,16 +352,20 @@ CodeArts 每个账号**最多 3 个并发会话**，第 4 个会被上游直接�
 {"error_code":"TM.00001041","error_msg":"并发会话数已达上限(3个)，请关闭部分会话后重试。"}
 ```
 
-代理内置 `ConcurrencyGate`（与 `opencode-deveco` 同款语义）：
+代理按**账号**维护并发槽位（不是单一全局 3）：
 
-- 默认最多 **3** 个并发的 chat 请求；
-- 超出后进入有界队列，默认最多排 **3** 个；
-- 队列也满时立刻返回 **429**（`codearts_queue_full`，带 `Retry-After: 1`）；
-- 排队请求被客户端取消时立即出队，不占槽位；
-- 每个排队请求在开始前等待 **1 秒**冷却；
-- 仍撞上上游 `TM.00001041`（其他 CLI/IDE 占用会话）时，改写为 **429**
-  `codearts_concurrency_limit`；
-- `/status`、`/models`、`/usage` 不占并发槽位。
+- 每个账号默认最多 **3** 个并发 chat 请求，可在网页控制台逐号调整为 **1–16**；
+- 一个账号满了会自动分流到下一个启用账号（置顶优先，其次 `accounts.json` 顺序）；
+- 所有账号都满时进入有界队列（`CODEARTS_MAX_QUEUE`，默认 3），队列也满返回 **429**
+  `codearts_queue_full`（带 `Retry-After: 1`）；
+- 排队请求被客户端取消时立即出队，不占槽位；每个排队请求开始前等待 1 秒冷却；
+- 上游仍返回 `TM.00001041`（其他 CLI/IDE 占用会话）时，该账号短暂避让并切换到下一个
+  账号；全部账号都不可用才改写为 **429** `codearts_concurrency_limit`；
+- 401/403、`APIG.0301`、签名错误、`TM.000010051`（无权调用该模型）会触发**热备切换**，
+  自动用下一个启用账号重试（每请求最多切换 2 次）；
+- OAuth 账号到期前自动刷新；refresh token 永久失效才标记 `stale`，页面提示重新登录；
+- 环境变量兜底账号也按 3 并发参与分流，但只读、不可关闭；
+- `/status`、`/models`、`/usage`、`/dashboard` 不占并发槽位。
 - 同一会话复用：客户端传 `x-session-id`（ZCode）或请求体 `prompt_cache_key`（opencode）时，
   代理会把它作为上游 `x-ot-session-id` / `user-session-id` 签名发送；同一会话内切换模型
   只占一个上游会话，不会切 3 次就累计满 3 个。
@@ -413,7 +451,10 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 
 - 区域固定华为云 `cn-north-4`（与码道 CLI 一致）。
 - AK/SK 路径**不需要** `maas_type: benefit` 头；带上反而会被网关拒绝（`APIG.0101`）。
-- 用量是尽力而为：读取 `snap-manager/v1/statistics/plugin`，通过 `GET /usage` 查看（含剩余额度）。
+- 用量是尽力而为：读取 `snap-manager/v1/statistics/plugin`；网页控制台按账号分别查询，
+  `GET /usage` 查询当前首选账号（含剩余额度）。
+- 多账号只保存在本机 `accounts.json`（0600）；网页控制台只监听 `127.0.0.1`，不要将
+  17228 暴露到公网。OAuth 签到需要福利中心接口权限，AK/SK 账号只能聊天和查积分。
 - 运行时只额外依赖 `sm-crypto-v2`（纯 JS 国密库，用于 SM4-GCM）；其余能力使用 Node
   内置 `fetch` 与 WebCrypto。`@opencode-ai/plugin` 仅提供类型，已放在 `devDependencies`，
   独立代理部署不需要安装它及其传递依赖。
@@ -423,6 +464,11 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 
 ## 版本记录
 
+- **1.3.0**：新增多账号网页控制台 `GET /dashboard`：OAuth / AK-SK 账号管理、独立启停/置顶/
+  并发上限（1–16）、剩余积分与过期时间、每日签到状态、一键签到；新增账号池热备切换
+  （401/403/签名失败/会话配额耗尽自动换号）与按账号并发分流；环境变量保留为只读兜底；
+  移除 `/login`、`/logout`；旧 `web-auth.json` 自动迁移为 `accounts.json` 中的 OAuth 账号。
+  测试 140 项 / 18 文件。
 - **1.2.6**：把 `@opencode-ai/plugin` 从 `dependencies` 移到 `devDependencies`（仅类型
   检查需要，独立代理部署不再安装它及其传递依赖）；新增 GitHub Actions CI
   （`.github/workflows/ci.yml`，Node 20/22 矩阵执行 typecheck、117 项测试、build，
@@ -457,13 +503,19 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 
 **opencode-codearts** is a local proxy and optional opencode plugin for Huawei Cloud
 CodeArts (码道). It authenticates with `CODEARTS_CLI_AK` / `CODEARTS_CLI_SK` by default
-(an optional TUI web login can serve as a model fallback; no magpie), signs every request
+(the `/dashboard` console manages multiple OAuth and AK/SK accounts, with environment
+credentials as the last fallback; no magpie), signs every request
 with Huawei's SDK-HMAC-SHA256, and serves both OpenAI (`/v2/chat/completions`) and
 Anthropic (`/anthropic/v1/messages`) APIs on `127.0.0.1:17228` (override with
 `CODEARTS_PROXY_PORT`). Connections are direct; the proxy never reads OS proxy settings
 and pins `NO_PROXY=*` when a proxy environment is present.
 
 `GET /usage` now includes `remaining` and `display_remaining` for each credit bucket.
+1.3.0 adds the multi-account web console at `/dashboard`: OAuth and AK/SK accounts with
+independent enable/pin/per-account concurrency settings, per-account credits and expiry,
+a one-click daily check-in, hot-standby failover on auth/session errors, and per-account
+concurrency routing. Environment credentials remain a read-only last fallback; the old
+`/login` and `/logout` routes are gone and `web-auth.json` is migrated into `accounts.json`.
 1.2.6 moves `@opencode-ai/plugin` to `devDependencies` (type-checking only, so standalone
 proxy deployments no longer install it or its transitive dependencies) and adds GitHub
 Actions CI for typecheck/test/build with a committed-dist check.

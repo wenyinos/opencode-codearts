@@ -146,16 +146,13 @@ describe("CodeArtsProxy", () => {
     expect(body.error.code).toBe("codearts_missing_credentials")
   })
 
-  it("reports web login state and clears it on logout", async () => {
+  it("removes the legacy /login and /logout routes", async () => {
     const proxy = await startProxy({ env: ENV })
-    const status = (await (await fetch(`${baseOf(proxy)}/status`)).json()) as {
-      web_auth: { available: boolean; source: string }
-    }
-    expect(status.web_auth).toMatchObject({ available: false, source: "none" })
-
-    const logout = await fetch(`${baseOf(proxy)}/logout`)
-    expect(logout.status).toBe(200)
-    expect(await logout.json()).toEqual({ ok: true })
+    const root = await fetch(`${baseOf(proxy)}/`, { redirect: "manual" })
+    expect(root.status).toBe(302)
+    expect(root.headers.get("location")).toBe("/dashboard")
+    expect((await fetch(`${baseOf(proxy)}/login`)).status).toBe(404)
+    expect((await fetch(`${baseOf(proxy)}/logout`)).status).toBe(404)
   })
 
   it("forwards a chat request with a valid signature", async () => {

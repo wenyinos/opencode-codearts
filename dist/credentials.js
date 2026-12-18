@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { loadAccounts } from "./accounts.js";
 import { AK_ENV, SECURITY_TOKEN_ENV, SK_ENV } from "./config.js";
 import { isWebCredentialExpired, loadWebAuth } from "./web-auth.js";
 /** Read a trimmed, non-empty environment value. */
@@ -97,7 +98,7 @@ export function readProfileAssignment(file, key) {
  * profile file that carries the missing half. Set CODEARTS_DISABLE_PROFILE=1
  * to disable the fallback (tests do this).
  */
-export function resolveCredentials(env = process.env) {
+export function resolveEnvCredentials(env = process.env) {
     let ak = envValue(env, AK_ENV);
     let sk = envValue(env, SK_ENV);
     let securityToken = envValue(env, SECURITY_TOKEN_ENV);
@@ -136,9 +137,9 @@ export function resolveCredentials(env = process.env) {
                 break;
         }
     }
-    // Web login fallback: only when the AK/SK pair is absent from the process
-    // environment and the shell profile. A web login that has expired is not
-    // used; run `npm run login` (or GET /login) to refresh it.
+    // Web login fallback: only when no account and no AK/SK pair is available.
+    // An expired login is not used; the web console (or `npm run login`) handles
+    // refreshes and account storage.
     if (!ak || !sk) {
         const state = loadWebAuth();
         if (state && !isWebCredentialExpired(state.credential)) {
@@ -159,6 +160,60 @@ export function resolveCredentials(env = process.env) {
     }
     const credentials = securityToken ? { ak, sk, securityToken } : { ak, sk };
     return { credentials, source, sourceFile, missing };
+}
+/** Convert a stored account record into signing credentials. */
+export function credentialFromAccount(account) {
+    if (account.kind === "oauth") {
+        const oauth = account.oauth;
+        if (!oauth || !oauth.access_key_id || !oauth.secret_access_key)
+            return null;
+        const credentials = {
+            ak: oauth.access_key_id,
+            sk: oauth.secret_access_key,
+        };
+        if (oauth.security_token)
+            credentials.securityToken = oauth.security_token;
+        return credentials;
+    }
+    const aksk = account.aksk;
+    if (!aksk || !aksk.accessKeyId || !aksk.secretAccessKey)
+        return null;
+    const credentials = { ak: aksk.accessKeyId, sk: aksk.secretAccessKey };
+    if (aksk.securityToken)
+        credentials.securityToken = aksk.securityToken;
+    return credentials;
+}
+/**
+ * Resolve credentials for a request. Stored, enabled accounts win in `order`
+ * (the account pool applies pinned/max-concurrency details); the environment
+ * and shell profile remain the final fallback, matching the original design.
+ */
+export function resolveCredentials(env = process.env) {
+    const file = loadAccounts(env);
+    for (const id of file.order) {
+        const account = file.accounts[id];
+        if (!account || !account.enabled || account.stale)
+            continue;
+        const credentials = credentialFromAccount(account);
+        if (!credentials)
+            continue;
+        // An expired OAuth account must be refreshed by the account pool first.
+        if (account.kind === "oauth" && account.oauth && isWebCredentialExpired(account.oauth))
+            continue;
+        return { credentials, source: "account", accountId: id, missing: [] };
+    }
+    return resolveEnvCredentials(env);
+}
+/** Resolve one specific stored account (used by the console and claim path). */
+export function resolveAccountCredentials(id, env = process.env) {
+    const account = loadAccounts(env).accounts[id];
+    if (!account || !account.enabled || account.stale) {
+        return { credentials: null, source: "none", missing: [AK_ENV, SK_ENV] };
+    }
+    const credentials = credentialFromAccount(account);
+    if (!credentials)
+        return { credentials: null, source: "none", missing: [AK_ENV, SK_ENV] };
+    return { credentials, source: "account", accountId: id, missing: [] };
 }
 /** A non-secret summary for /status and startup logs. */
 export function credentialStatus(env = process.env) {

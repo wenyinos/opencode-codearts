@@ -10,17 +10,21 @@
 //   POST /v2/chat/completions     — signed forward (streaming passthrough)
 //   GET  /models                   — live model list (or the cached catalogue)
 //   GET  /usage                    — credit-package usage
-//   GET  /status                   — { configured, ak, missing, ... }
+//   GET  /dashboard                — multi-account web console
+//   GET  /status                   — { configured, ak, missing, accounts, ... }
 //   GET  /health                   — liveness
 //
-// There is deliberately no /login: credentials come from CODEARTS_CLI_AK and
-// CODEARTS_CLI_SK, exactly like the CodeArts CLI.
+// Login is handled by the web console at /dashboard; the legacy /login and
+// /logout routes were removed. Credentials come from the account pool, then
+// CODEARTS_CLI_AK / CODEARTS_CLI_SK (and the shell profile) as a fallback.
 import http from "node:http";
 import { randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
 import { ANTHROPIC_MODEL_ENV, CATALOG, CHAT_API_BASE, CODEARTS_CLIENT_FUNCTION, CODEARTS_CLIENT_TYPE, CODEARTS_CLIENT_VERSION, CODEARTS_ORIGIN_URL, DEFAULT_ANTHROPIC_MODEL, PLUGIN_VERSION, PROXY_HOST, PROVIDER_ID, REQUEST_TIMEOUT_MS, STATISTICS_URL, UPSTREAM_IDLE_TIMEOUT_MS, log, maxConcurrency, maxQueue, proxyPort, queueCooldownMs, } from "./config.js";
 import { anthropicToOpenaiChat, openaiChatStreamToAnthropic, openaiChatToAnthropic, } from "./anthropic-transform.js";
 import { credentialStatus, resolveCredentials, } from "./credentials.js";
+import { ENV_ACCOUNT_ID, migrateLegacyWebAuth } from "./accounts.js";
+import { AccountPool } from "./account-pool.js";
 import { ConcurrencyGate } from "./gate.js";
 import { directFetch, installDirectNetworkPolicy } from "./http.js";
 import { catalogFromRemote, fetchRemoteModels, loadPersistedModels, persistModels, } from "./models.js";
@@ -28,9 +32,10 @@ import { describeNetworkError } from "./network-error.js";
 import { normalizeOpenAIChatBody } from "./normalize.js";
 import { signRequestHuawei } from "./signing.js";
 import { decryptResponseStream, encryptChatBody, isEncryptedResponse, negotiateSessionKey, sessionKeyUsable, transportEncryptEnabled, } from "./transport-security.js";
-import { clearWebAuth, currentWebCredential, startWebLogin, webAuthStatus, } from "./web-auth.js";
+import { currentWebCredential, webAuthStatus } from "./web-auth.js";
 import { usageFromStatistics } from "./usage.js";
 import { applyVisionRouting } from "./vision-routing.js";
+import { WebConsole } from "./web-console.js";
 const CREDENTIALS_DOC = "https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html";
 const QUEUE_FULL_MESSAGE = "CodeArts 并发会话已满（默认最多 3 个），请稍后重试或关闭部分会话。";
 const CONCURRENCY_LIMIT_PATTERNS = [
@@ -41,6 +46,19 @@ const CONCURRENCY_LIMIT_PATTERNS = [
 /** Is this upstream error the account's 3-concurrent-session rejection? */
 export function isConcurrencyLimit(bodyText) {
     return CONCURRENCY_LIMIT_PATTERNS.some((pattern) => pattern.test(bodyText));
+}
+const CREDENTIAL_FAILURE_PATTERNS = [
+    /APIG\.0301/,
+    /InvalidAccessKey/i,
+    /SignatureDoesNotMatch/i,
+    /TM\.000010051/,
+    /无权调用该模型/,
+];
+/** Should this upstream error trigger a hot-standby account switch? */
+function isCredentialFailure(status, bodyText) {
+    return (status === 401 ||
+        status === 403 ||
+        CREDENTIAL_FAILURE_PATTERNS.some((pattern) => pattern.test(bodyText)));
 }
 const CONTEXT_LIMIT_PATTERNS = [
     /context length/i,
@@ -263,19 +281,37 @@ export class CodeArtsProxy {
     fetcher;
     env;
     gate;
+    accountPool;
+    webConsole;
     server = null;
-    /** SM4-GCM session key, only used when CODEARTS_TRANSPORT_ENCRYPT is on. */
-    transportKey = null;
+    /** SM4-GCM session keys, one per account (STS credentials differ). */
+    transportKeys = new Map();
     constructor(options = {}) {
         this.port = options.port ?? proxyPort();
         this.hostname = options.hostname ?? PROXY_HOST;
         this.upstreamBase = (options.upstreamBase ?? CHAT_API_BASE).replace(/\/$/, "");
         this.fetcher = options.fetcher ?? directFetch;
         this.env = options.env ?? process.env;
-        this.gate = new ConcurrencyGate(options.maxConcurrency ?? maxConcurrency(this.env), options.queueCooldownMs ?? queueCooldownMs(this.env), options.maxQueue ?? maxQueue(this.env));
+        const configuredMaxQueue = options.maxQueue ?? maxQueue(this.env);
+        this.gate = new ConcurrencyGate(options.maxConcurrency ?? maxConcurrency(this.env), options.queueCooldownMs ?? queueCooldownMs(this.env), configuredMaxQueue);
+        this.accountPool = new AccountPool(this.env, {
+            fetcher: this.fetcher,
+            maxQueue: configuredMaxQueue,
+            defaultMaxConcurrent: options.maxConcurrency ?? maxConcurrency(this.env),
+        });
+        this.webConsole = new WebConsole({
+            env: this.env,
+            fetcher: this.fetcher,
+            port: () => this.port,
+            hostname: this.hostname,
+            upstreamBase: this.upstreamBase,
+            accountPool: this.accountPool,
+        });
     }
     async start() {
         installDirectNetworkPolicy(this.env);
+        migrateLegacyWebAuth(this.env);
+        this.gate.setLimit(this.accountPool.totalCapacity());
         // If there is no usable env/profile AK/SK, renew an expired web login in
         // the background so it stays a usable fallback for model requests.
         if (!resolveCredentials(this.env).credentials) {
@@ -344,10 +380,17 @@ export class CodeArtsProxy {
     async handle(req, res) {
         const url = new URL(req.url ?? "/", `http://${req.headers.host ?? `${this.hostname}:${this.port}`}`);
         const pathname = url.pathname;
+        if (pathname === "/") {
+            res.writeHead(302, { location: "/dashboard" });
+            res.end();
+            return;
+        }
+        if (await this.webConsole.handle(req, res, pathname))
+            return;
         // Accept /v2/... (the documented base), bare /..., and the legacy
         // /api/v2/... and /v1/... prefixes used by older client configs.
         const route = normalizeProxyPath(pathname);
-        if (route === "/" || route === "/health") {
+        if (route === "/health") {
             return this.json(res, 200, { ok: true, provider: PROVIDER_ID, version: PLUGIN_VERSION });
         }
         if (route === "/status")
@@ -370,28 +413,6 @@ export class CodeArtsProxy {
         }
         if (route === "/usage")
             return this.usage(res);
-        if (route === "/login") {
-            try {
-                const started = await startWebLogin({ open: false });
-                return this.json(res, 200, {
-                    login_url: started.loginUrl,
-                    instructions: "Open login_url in a browser. The proxy saves the credential when the callback completes; poll GET /status.",
-                    status_url: "/status",
-                });
-            }
-            catch (err) {
-                return this.json(res, 502, {
-                    error: {
-                        message: `Could not start the CodeArts web login: ${err instanceof Error ? err.message : String(err)}`,
-                        type: "login_error",
-                    },
-                });
-            }
-        }
-        if (route === "/logout") {
-            clearWebAuth();
-            return this.json(res, 200, { ok: true });
-        }
         if (route === "/anthropic/v1/messages" && req.method === "POST") {
             return this.forwardAnthropic(req, res);
         }
@@ -405,6 +426,7 @@ export class CodeArtsProxy {
     status(res) {
         const status = credentialStatus(this.env);
         const cached = loadPersistedModels() ?? CATALOG;
+        const accounts = this.accountPool.list();
         this.json(res, 200, {
             ok: true,
             provider: PROVIDER_ID,
@@ -419,6 +441,14 @@ export class CodeArtsProxy {
             upstream: this.upstreamBase,
             models: Object.keys(cached).length,
             web_auth: webAuthStatus(),
+            accounts: accounts.map((entry) => ({
+                id: entry.account.id,
+                kind: entry.account.kind,
+                label: entry.account.label,
+                enabled: entry.account.record?.enabled ?? true,
+                active: entry.active,
+                max_concurrent: entry.account.maxConcurrent,
+            })),
             doc: CREDENTIALS_DOC,
         });
     }
@@ -517,28 +547,38 @@ export class CodeArtsProxy {
      * Cached SM4-GCM session key. Returns null (and logs) when negotiation fails
      * so callers silently fall back to a signed plaintext request.
      */
-    async transportKeyFor(credentials) {
-        if (sessionKeyUsable(this.transportKey))
-            return this.transportKey;
+    async transportKeyFor(accountId, credentials) {
+        const cached = this.transportKeys.get(accountId);
+        if (cached && sessionKeyUsable(cached))
+            return cached;
         try {
             const baseUrl = new URL(this.upstreamBase).origin;
             const key = await negotiateSessionKey(credentials, this.fetcher, baseUrl);
-            this.transportKey = key;
-            log.info("CodeArts transport key negotiated", { keyId: key.keyId });
+            this.transportKeys.set(accountId, key);
+            log.info("CodeArts transport key negotiated", { account: accountId, keyId: key.keyId });
             return key;
         }
         catch (err) {
-            this.transportKey = null;
+            this.transportKeys.delete(accountId);
             log.warn("CodeArts key exchange failed; using plaintext", {
+                account: accountId,
                 error: err instanceof Error ? err.message : String(err),
             });
             return null;
         }
     }
     async forwardChat(req, res) {
-        const credentials = this.requireCredentials(res);
-        if (!credentials)
+        if (!this.accountPool.hasAnyAccount()) {
+            this.json(res, 401, {
+                error: {
+                    message: "CodeArts 未配置任何可用账号。请打开 /dashboard 添加 OAuth 或 AK/SK 账号，或设置 CODEARTS_CLI_AK / CODEARTS_CLI_SK。",
+                    code: "codearts_missing_credentials",
+                    type: "authentication_error",
+                    doc: CREDENTIALS_DOC,
+                },
+            });
             return;
+        }
         const prepared = prepareOpenAIBody(await this.collectBody(req));
         const body = prepared.body;
         const target = `${this.upstreamBase}/chat/completions`;
@@ -549,6 +589,7 @@ export class CodeArtsProxy {
         const onClientGone = () => clientGone.abort();
         res.on("close", onClientGone);
         req.on("aborted", onClientGone);
+        this.gate.setLimit(this.accountPool.totalCapacity());
         const outcome = await this.gate.acquire(`chat ${model || "unknown"}`, clientGone.signal);
         if (outcome === "queue-full") {
             res.setHeader("retry-after", "1");
@@ -571,6 +612,39 @@ export class CodeArtsProxy {
             this.detachClientGone(req, res, onClientGone);
             return;
         }
+        const leaseResult = await this.accountPool.acquire(`chat ${model || "unknown"}`, clientGone.signal);
+        if (leaseResult === "queue-full") {
+            this.gate.release();
+            res.setHeader("retry-after", "1");
+            this.json(res, 429, {
+                error: {
+                    message: QUEUE_FULL_MESSAGE,
+                    code: "codearts_queue_full",
+                    type: "rate_limit_error",
+                },
+            });
+            this.detachClientGone(req, res, onClientGone);
+            return;
+        }
+        if (leaseResult === "abandoned") {
+            this.gate.release();
+            this.detachClientGone(req, res, onClientGone);
+            return;
+        }
+        if (leaseResult === "no-account") {
+            this.gate.release();
+            this.detachClientGone(req, res, onClientGone);
+            this.json(res, 401, {
+                error: {
+                    message: "CodeArts 未配置任何可用账号。请打开 /dashboard 添加 OAuth 或 AK/SK 账号，或设置 CODEARTS_CLI_AK / CODEARTS_CLI_SK。",
+                    code: "codearts_missing_credentials",
+                    type: "authentication_error",
+                    doc: CREDENTIALS_DOC,
+                },
+            });
+            return;
+        }
+        let lease = leaseResult;
         const idle = new AbortController();
         let idleTimer = null;
         const armIdle = () => {
@@ -588,7 +662,7 @@ export class CodeArtsProxy {
             const pathname = new URL(target).pathname;
             // Encrypted requests sign only the base headers, exactly like the CLI;
             // tracing and X-Encrypt headers are attached after signing.
-            const send = async (encryptWith) => {
+            const send = async (credentials, encryptWith) => {
                 let payload = body;
                 let signedHeaders;
                 let encryptHeaders = {};
@@ -625,11 +699,11 @@ export class CodeArtsProxy {
             };
             let encryptedKey = null;
             if (transportEncryptEnabled(this.env)) {
-                encryptedKey = await this.transportKeyFor(credentials);
+                encryptedKey = await this.transportKeyFor(lease.account.id, lease.account.credentials);
             }
             let upstream;
             try {
-                upstream = await send(encryptedKey);
+                upstream = await send(lease.account.credentials, encryptedKey);
             }
             catch (err) {
                 if (clientGone.signal.aborted)
@@ -638,10 +712,10 @@ export class CodeArtsProxy {
                     log.warn("encrypted request failed; retrying plaintext", {
                         error: err instanceof Error ? err.message : String(err),
                     });
-                    this.transportKey = null;
+                    this.transportKeys.delete(lease.account.id);
                     encryptedKey = null;
                     try {
-                        upstream = await send(null);
+                        upstream = await send(lease.account.credentials, null);
                     }
                     catch (retryErr) {
                         if (!res.headersSent) {
@@ -681,9 +755,9 @@ export class CodeArtsProxy {
                     log.warn("encrypted request rejected; retrying plaintext", {
                         status: upstream.status,
                     });
-                    this.transportKey = null;
+                    this.transportKeys.delete(lease.account.id);
                     encryptedKey = null;
-                    upstream = await send(null);
+                    upstream = await send(lease.account.credentials, null);
                 }
                 else {
                     upstream = new Response(text, {
@@ -697,49 +771,113 @@ export class CodeArtsProxy {
                 upstream = decryptResponseStream(upstream, encryptedKey);
             }
             if (!upstream.ok) {
-                const text = await upstream.text();
-                if (isConcurrencyLimit(text)) {
-                    log.warn("upstream reports 3 concurrent sessions; returning 429 to the client");
-                    this.json(res, 429, {
-                        error: {
-                            message: QUEUE_FULL_MESSAGE,
-                            code: "codearts_concurrency_limit",
-                            type: "rate_limit_error",
-                        },
-                    });
-                    return;
-                }
-                if (isContextLimit(text)) {
-                    this.json(res, upstream.status, {
-                        error: {
-                            message: `${text.slice(0, 500)}\n\n${contextLimitHint(model)}`,
-                            code: "codearts_context_limit",
-                            type: "invalid_request_error",
-                        },
-                    });
-                    return;
-                }
-                if (isUpstreamRateLimit(text)) {
-                    const retryAfter = upstream.headers.get("retry-after")?.trim() || "2";
-                    res.setHeader("retry-after", retryAfter);
-                    log.warn("upstream model rate limit; returning retryable 429", {
+                let text = await upstream.text();
+                if (isCredentialFailure(upstream.status, text) && lease.account.id !== ENV_ACCOUNT_ID) {
+                    log.warn("account credential rejected; failing over", {
+                        account: lease.account.id,
                         status: upstream.status,
-                        model,
                     });
-                    this.json(res, 429, {
-                        error: {
-                            message: `CodeArts 上游限流，请稍后重试。${text.slice(0, 300)}`,
-                            code: "codearts_upstream_rate_limit",
-                            type: "rate_limit_error",
-                        },
-                    });
+                    this.accountPool.markAuthFailure(lease.account.id, text.slice(0, 300));
+                    lease.release();
+                    const retryLease = await this.accountPool.acquire(`chat ${model || "unknown"}`, clientGone.signal);
+                    if (typeof retryLease === "object") {
+                        lease = retryLease;
+                        encryptedKey = transportEncryptEnabled(this.env)
+                            ? await this.transportKeyFor(lease.account.id, lease.account.credentials)
+                            : null;
+                        try {
+                            upstream = await send(lease.account.credentials, encryptedKey);
+                            text = upstream.ok ? "" : await upstream.text();
+                        }
+                        catch (retryErr) {
+                            if (!res.headersSent) {
+                                const hint = describeNetworkError(retryErr, target);
+                                this.json(res, 502, {
+                                    error: {
+                                        message: hint ??
+                                            `CodeArts upstream request failed: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`,
+                                        type: "upstream_error",
+                                    },
+                                });
+                            }
+                            return;
+                        }
+                    }
+                }
+                if (!upstream.ok && isConcurrencyLimit(text) && lease.account.id !== ENV_ACCOUNT_ID) {
+                    log.warn("account session slots exhausted; failing over", { account: lease.account.id });
+                    this.accountPool.markUnhealthy(lease.account.id, "concurrency limit", 30_000);
+                    lease.release();
+                    const retryLease = await this.accountPool.acquire(`chat ${model || "unknown"}`, clientGone.signal);
+                    if (typeof retryLease === "object") {
+                        lease = retryLease;
+                        encryptedKey = transportEncryptEnabled(this.env)
+                            ? await this.transportKeyFor(lease.account.id, lease.account.credentials)
+                            : null;
+                        try {
+                            upstream = await send(lease.account.credentials, encryptedKey);
+                            text = upstream.ok ? "" : await upstream.text();
+                        }
+                        catch (retryErr) {
+                            if (!res.headersSent) {
+                                const hint = describeNetworkError(retryErr, target);
+                                this.json(res, 502, {
+                                    error: {
+                                        message: hint ??
+                                            `CodeArts upstream request failed: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`,
+                                        type: "upstream_error",
+                                    },
+                                });
+                            }
+                            return;
+                        }
+                    }
+                }
+                if (!upstream.ok) {
+                    if (isConcurrencyLimit(text)) {
+                        log.warn("upstream reports 3 concurrent sessions; returning 429 to the client");
+                        this.json(res, 429, {
+                            error: {
+                                message: QUEUE_FULL_MESSAGE,
+                                code: "codearts_concurrency_limit",
+                                type: "rate_limit_error",
+                            },
+                        });
+                        return;
+                    }
+                    if (isContextLimit(text)) {
+                        this.json(res, upstream.status, {
+                            error: {
+                                message: `${text.slice(0, 500)}\n\n${contextLimitHint(model)}`,
+                                code: "codearts_context_limit",
+                                type: "invalid_request_error",
+                            },
+                        });
+                        return;
+                    }
+                    if (isUpstreamRateLimit(text)) {
+                        const retryAfter = upstream.headers.get("retry-after")?.trim() || "2";
+                        res.setHeader("retry-after", retryAfter);
+                        log.warn("upstream model rate limit; returning retryable 429", {
+                            status: upstream.status,
+                            model,
+                        });
+                        this.json(res, 429, {
+                            error: {
+                                message: `CodeArts 上游限流，请稍后重试。${text.slice(0, 300)}`,
+                                code: "codearts_upstream_rate_limit",
+                                type: "rate_limit_error",
+                            },
+                        });
+                        return;
+                    }
+                    res.statusCode = upstream.status;
+                    this.copyResponseHeaders(res, upstream);
+                    res.end(text);
                     return;
                 }
-                res.statusCode = upstream.status;
-                this.copyResponseHeaders(res, upstream);
-                res.end(text);
-                return;
             }
+            this.accountPool.markHealthy(lease.account.id);
             res.statusCode = upstream.status;
             this.copyResponseHeaders(res, upstream);
             res.flushHeaders();
@@ -915,6 +1053,7 @@ export class CodeArtsProxy {
             if (idleTimer)
                 clearTimeout(idleTimer);
             this.detachClientGone(req, res, onClientGone);
+            lease.release();
             this.gate.release();
         }
     }
@@ -938,9 +1077,8 @@ export class CodeArtsProxy {
         this.json(res, status, { type: "error", error: { type, message } });
     }
     async forwardAnthropic(req, res) {
-        const credentials = resolveCredentials(this.env).credentials;
-        if (!credentials) {
-            this.anthropicError(res, 401, "authentication_error", "CodeArts 未配置 AK/SK。请设置 CODEARTS_CLI_AK / CODEARTS_CLI_SK。");
+        if (!this.accountPool.hasAnyAccount()) {
+            this.anthropicError(res, 401, "authentication_error", "CodeArts 未配置任何可用账号。请打开 /dashboard 添加 OAuth 或 AK/SK 账号。");
             return;
         }
         const raw = await this.collectBody(req);
@@ -966,6 +1104,7 @@ export class CodeArtsProxy {
         const onClientGone = () => clientGone.abort();
         res.on("close", onClientGone);
         req.on("aborted", onClientGone);
+        this.gate.setLimit(this.accountPool.totalCapacity());
         const outcome = await this.gate.acquire(`anthropic ${requestedModel || upstreamModel}`, clientGone.signal);
         if (outcome === "queue-full") {
             res.setHeader("retry-after", "1");
@@ -982,6 +1121,25 @@ export class CodeArtsProxy {
             this.detachClientGone(req, res, onClientGone);
             return;
         }
+        const leaseResult = await this.accountPool.acquire(`anthropic ${requestedModel || upstreamModel}`, clientGone.signal);
+        if (leaseResult === "queue-full") {
+            this.gate.release();
+            this.anthropicError(res, 429, "rate_limit_error", QUEUE_FULL_MESSAGE);
+            this.detachClientGone(req, res, onClientGone);
+            return;
+        }
+        if (leaseResult === "abandoned") {
+            this.gate.release();
+            this.detachClientGone(req, res, onClientGone);
+            return;
+        }
+        if (leaseResult === "no-account") {
+            this.gate.release();
+            this.detachClientGone(req, res, onClientGone);
+            this.anthropicError(res, 401, "authentication_error", "CodeArts 未配置任何可用账号。请打开 /dashboard 添加 OAuth 或 AK/SK 账号。");
+            return;
+        }
+        let lease = leaseResult;
         const idle = new AbortController();
         let idleTimer = null;
         const armIdle = () => {
@@ -994,28 +1152,31 @@ export class CodeArtsProxy {
         try {
             armIdle();
             const sessionId = clientSessionId(req) || FALLBACK_SESSION_ID;
-            const signed = await signRequestHuawei({
-                ak: credentials.ak,
-                sk: credentials.sk,
-                securityToken: credentials.securityToken,
-                method: "POST",
-                url: target,
-                body,
-                extraHeaders: {
-                    "content-type": "application/json",
-                    ...codeartsClientHeaders(sessionId, upstreamModel),
-                },
-            });
-            const headers = new Headers(signed.headers);
-            headers.set("accept", isStream ? "text/event-stream" : "application/json");
-            headers.set("user-agent", `opencode/${CODEARTS_CLIENT_VERSION}`);
-            const anthropicVersion = req.headers["anthropic-version"];
-            if (typeof anthropicVersion === "string" && anthropicVersion) {
-                headers.set("anthropic-version", anthropicVersion);
-            }
+            const send = async (credentials) => {
+                const signed = await signRequestHuawei({
+                    ak: credentials.ak,
+                    sk: credentials.sk,
+                    securityToken: credentials.securityToken,
+                    method: "POST",
+                    url: target,
+                    body,
+                    extraHeaders: {
+                        "content-type": "application/json",
+                        ...codeartsClientHeaders(sessionId, upstreamModel),
+                    },
+                });
+                const headers = new Headers(signed.headers);
+                headers.set("accept", isStream ? "text/event-stream" : "application/json");
+                headers.set("user-agent", `opencode/${CODEARTS_CLIENT_VERSION}`);
+                const anthropicVersion = req.headers["anthropic-version"];
+                if (typeof anthropicVersion === "string" && anthropicVersion) {
+                    headers.set("anthropic-version", anthropicVersion);
+                }
+                return this.fetcher(target, { method: "POST", headers, body, signal });
+            };
             let upstream;
             try {
-                upstream = await this.fetcher(target, { method: "POST", headers, body, signal });
+                upstream = await send(lease.account.credentials);
             }
             catch (err) {
                 if (clientGone.signal.aborted)
@@ -1028,24 +1189,72 @@ export class CodeArtsProxy {
                 return;
             }
             if (!upstream.ok) {
-                const text = await upstream.text();
-                if (isConcurrencyLimit(text)) {
-                    log.warn("anthropic upstream reports 3 concurrent sessions; returning 429");
-                    this.anthropicError(res, 429, "rate_limit_error", QUEUE_FULL_MESSAGE);
+                let text = await upstream.text();
+                if (isCredentialFailure(upstream.status, text) && lease.account.id !== ENV_ACCOUNT_ID) {
+                    log.warn("anthropic account credential rejected; failing over", {
+                        account: lease.account.id,
+                        status: upstream.status,
+                    });
+                    this.accountPool.markAuthFailure(lease.account.id, text.slice(0, 300));
+                    lease.release();
+                    const retryLease = await this.accountPool.acquire(`anthropic ${requestedModel || upstreamModel}`, clientGone.signal);
+                    if (typeof retryLease === "object") {
+                        lease = retryLease;
+                        try {
+                            upstream = await send(lease.account.credentials);
+                            text = upstream.ok ? "" : await upstream.text();
+                        }
+                        catch (retryErr) {
+                            if (!res.headersSent) {
+                                const hint = describeNetworkError(retryErr, target);
+                                this.anthropicError(res, 502, "api_error", hint ??
+                                    `CodeArts upstream request failed: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`);
+                            }
+                            return;
+                        }
+                    }
+                }
+                if (!upstream.ok && isConcurrencyLimit(text) && lease.account.id !== ENV_ACCOUNT_ID) {
+                    log.warn("anthropic account session slots exhausted; failing over", { account: lease.account.id });
+                    this.accountPool.markUnhealthy(lease.account.id, "concurrency limit", 30_000);
+                    lease.release();
+                    const retryLease = await this.accountPool.acquire(`anthropic ${requestedModel || upstreamModel}`, clientGone.signal);
+                    if (typeof retryLease === "object") {
+                        lease = retryLease;
+                        try {
+                            upstream = await send(lease.account.credentials);
+                            text = upstream.ok ? "" : await upstream.text();
+                        }
+                        catch (retryErr) {
+                            if (!res.headersSent) {
+                                const hint = describeNetworkError(retryErr, target);
+                                this.anthropicError(res, 502, "api_error", hint ??
+                                    `CodeArts upstream request failed: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`);
+                            }
+                            return;
+                        }
+                    }
+                }
+                if (!upstream.ok) {
+                    if (isConcurrencyLimit(text)) {
+                        log.warn("anthropic upstream reports 3 concurrent sessions; returning 429");
+                        this.anthropicError(res, 429, "rate_limit_error", QUEUE_FULL_MESSAGE);
+                        return;
+                    }
+                    if (isContextLimit(text)) {
+                        this.anthropicError(res, upstream.status, "invalid_request_error", `${text.slice(0, 500)}\n\n${contextLimitHint(upstreamModel)}`);
+                        return;
+                    }
+                    const type = upstream.status === 401 || upstream.status === 403
+                        ? "authentication_error"
+                        : upstream.status === 400
+                            ? "invalid_request_error"
+                            : "api_error";
+                    this.anthropicError(res, upstream.status, type, `Upstream returned HTTP ${upstream.status}: ${text.slice(0, 500)}`);
                     return;
                 }
-                if (isContextLimit(text)) {
-                    this.anthropicError(res, upstream.status, "invalid_request_error", `${text.slice(0, 500)}\n\n${contextLimitHint(upstreamModel)}`);
-                    return;
-                }
-                const type = upstream.status === 401 || upstream.status === 403
-                    ? "authentication_error"
-                    : upstream.status === 400
-                        ? "invalid_request_error"
-                        : "api_error";
-                this.anthropicError(res, upstream.status, type, `Upstream returned HTTP ${upstream.status}: ${text.slice(0, 500)}`);
-                return;
             }
+            this.accountPool.markHealthy(lease.account.id);
             if (isStream) {
                 if (!upstream.body) {
                     this.anthropicError(res, 502, "api_error", "Upstream returned no body for stream");
@@ -1098,6 +1307,7 @@ export class CodeArtsProxy {
             if (idleTimer)
                 clearTimeout(idleTimer);
             this.detachClientGone(req, res, onClientGone);
+            lease.release();
             this.gate.release();
         }
     }

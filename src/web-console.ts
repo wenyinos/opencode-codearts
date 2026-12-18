@@ -1,0 +1,655 @@
+// Local web console: multi-account OAuth/AK-SK management, daily check-in and
+// per-account credit display. Bound to the same loopback listener as the proxy.
+//
+// Security model: the listener is 127.0.0.1 only, requests must carry a
+// same-origin Host header, and every mutating API call needs the random CSRF
+// token injected into the page. SKs and OAuth tokens are never returned.
+
+import { randomBytes } from "node:crypto"
+import http from "node:http"
+import {
+  DEFAULT_ACCOUNT_MAX_CONCURRENT,
+  ENV_ACCOUNT_ID,
+  addAkskAccount,
+  deleteAccount,
+  listAccounts,
+  loadAccounts,
+  maskAk,
+  updateAccount,
+  updateOAuthCredential,
+  upsertOAuthAccount,
+  type AccountRecord,
+  type AkskCredential,
+} from "./accounts.js"
+import type { AccountPool } from "./account-pool.js"
+import { OAUTH_DUMMY_KEY, PLUGIN_VERSION, PROVIDER_ID, log } from "./config.js"
+import { refreshWebCredential, startOAuthFlow } from "./oauth.js"
+import { usageFromStatistics, type UsageReport } from "./usage.js"
+import { claimDailyWelfare, fetchAccountUsage, fetchDailyWelfare, type DailyWelfare } from "./welfare.js"
+
+export interface WebConsoleOptions {
+  env: NodeJS.ProcessEnv
+  fetcher: typeof fetch
+  port: () => number
+  hostname: string
+  upstreamBase: string
+  accountPool: AccountPool
+}
+
+interface FlowState {
+  status: "pending" | "done" | "error"
+  loginUrl: string
+  accountId?: string
+  error?: string
+  startedAt: number
+}
+
+interface AccountView {
+  id: string
+  kind: "oauth" | "aksk" | "env"
+  label: string
+  enabled: boolean
+  pinned: boolean
+  maxConcurrent: number
+  readOnly: boolean
+  active: number
+  unhealthy: boolean
+  ak: string
+  expiresAt: string | null
+  stale: boolean
+  lastError: string | null
+  createdAt: number | null
+  lastUsedAt: number | null
+  usage: UsageReport | null
+  usageError: string | null
+  welfare: DailyWelfare | null
+}
+
+interface CachedState {
+  at: number
+  usage: UsageReport | null
+  usageError: string | null
+  welfare: DailyWelfare | null
+}
+
+const STATE_TTL_MS = 60_000
+const FLOW_TTL_MS = 10 * 60_000
+
+function jsonResponse(res: http.ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body)
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(payload),
+    "cache-control": "no-store",
+  })
+  res.end(payload)
+}
+
+function htmlResponse(res: http.ServerResponse, html: string): void {
+  res.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "content-length": Buffer.byteLength(html),
+    "cache-control": "no-store",
+  })
+  res.end(html)
+}
+
+async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown> | null> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    size += buf.length
+    if (size > 1_000_000) return null
+    chunks.push(buf)
+  }
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+export class WebConsole {
+  private readonly env: NodeJS.ProcessEnv
+  private readonly fetcher: typeof fetch
+  private readonly port: () => number
+  private readonly hostname: string
+  private readonly upstreamBase: string
+  private readonly accountPool: AccountPool
+  private readonly csrf = randomBytes(16).toString("hex")
+  private readonly flows = new Map<string, FlowState>()
+  private readonly stateCache = new Map<string, CachedState>()
+
+  constructor(options: WebConsoleOptions) {
+    this.env = options.env
+    this.fetcher = options.fetcher
+    this.port = options.port
+    this.hostname = options.hostname
+    this.upstreamBase = options.upstreamBase
+    this.accountPool = options.accountPool
+  }
+
+  /** Handle a console route; returns false when the path belongs elsewhere. */
+  async handle(req: http.IncomingMessage, res: http.ServerResponse, pathname: string): Promise<boolean> {
+    if (pathname !== "/dashboard" && !pathname.startsWith("/api/console/")) return false
+    if (!this.hostAllowed(req)) {
+      jsonResponse(res, 403, { error: "forbidden host" })
+      return true
+    }
+    if (pathname === "/dashboard") {
+      htmlResponse(res, this.page())
+      return true
+    }
+    if (req.method !== "GET" && !this.csrfValid(req)) {
+      jsonResponse(res, 403, { error: "invalid csrf token" })
+      return true
+    }
+    try {
+      await this.route(req, res, pathname)
+    } catch (err) {
+      log.warn("web console request failed", { error: err instanceof Error ? err.message : String(err) })
+      jsonResponse(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  private hostAllowed(req: http.IncomingMessage): boolean {
+    const host = (req.headers.host ?? "").toLowerCase()
+    if (!host) return false
+    const hostname = host.replace(/:\d+$/, "").replace(/^\[/, "").replace(/\]$/, "")
+    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1"
+  }
+
+  private csrfValid(req: http.IncomingMessage): boolean {
+    return req.headers["x-codearts-csrf"] === this.csrf
+  }
+
+  private async route(req: http.IncomingMessage, res: http.ServerResponse, pathname: string): Promise<void> {
+    if (pathname === "/api/console/state" && req.method === "GET") {
+      jsonResponse(res, 200, await this.state())
+      return
+    }
+    if (pathname === "/api/console/oauth/start" && req.method === "POST") {
+      const flow = await startOAuthFlow(this.fetcher)
+      const id = randomBytes(8).toString("hex")
+      const state: FlowState = { status: "pending", loginUrl: flow.loginUrl, startedAt: Date.now() }
+      this.flows.set(id, state)
+      flow.result
+        .then(({ credential }) => {
+          const account = upsertOAuthAccount(credential, undefined, this.env)
+          state.status = "done"
+          state.accountId = account.id
+          log.info("web console OAuth login completed", { account: account.id })
+        })
+        .catch((err: unknown) => {
+          state.status = "error"
+          state.error = err instanceof Error ? err.message : String(err)
+        })
+        .finally(() => {
+          void flow.close()
+        })
+      jsonResponse(res, 200, { flow_id: id, login_url: flow.loginUrl })
+      return
+    }
+    if (pathname === "/api/console/oauth/status" && req.method === "GET") {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1")
+      const id = url.searchParams.get("flow") ?? ""
+      this.pruneFlows()
+      const state = this.flows.get(id)
+      if (!state) {
+        jsonResponse(res, 404, { error: "unknown flow" })
+        return
+      }
+      jsonResponse(res, 200, { flow_id: id, status: state.status, account_id: state.accountId, error: state.error })
+      return
+    }
+    if (pathname === "/api/console/accounts/aksk" && req.method === "POST") {
+      const body = await readJson(req)
+      if (!body) return jsonResponse(res, 400, { error: "invalid json" })
+      const accessKeyId = typeof body.accessKeyId === "string" ? body.accessKeyId.trim() : ""
+      const secretAccessKey = typeof body.secretAccessKey === "string" ? body.secretAccessKey.trim() : ""
+      if (accessKeyId.length < 8 || secretAccessKey.length < 8) {
+        return jsonResponse(res, 400, { error: "AK/SK 格式不正确" })
+      }
+      const securityToken = typeof body.securityToken === "string" ? body.securityToken.trim() : ""
+      const label = typeof body.label === "string" ? body.label.trim() : ""
+      const account = addAkskAccount(
+        { accessKeyId, secretAccessKey, ...(securityToken ? { securityToken } : {}), ...(label ? { label } : {}) },
+        this.env,
+      )
+      jsonResponse(res, 200, { ok: true, id: account.id })
+      return
+    }
+    if (pathname === "/api/console/claim" && req.method === "POST") {
+      const body = await readJson(req)
+      const accountId = typeof body?.accountId === "string" ? body.accountId : undefined
+      const results = await this.claim(accountId)
+      jsonResponse(res, 200, results)
+      return
+    }
+    const accountMatch = pathname.match(/^\/api\/console\/accounts\/([^/]+)(?:\/(refresh))?$/)
+    if (accountMatch) {
+      const id = decodeURIComponent(accountMatch[1] ?? "")
+      const action = accountMatch[2]
+      if (action === "refresh" && req.method === "POST") {
+        const result = await this.refresh(id)
+        jsonResponse(res, result.ok ? 200 : 400, result)
+        return
+      }
+      if (req.method === "PATCH") {
+        if (id === ENV_ACCOUNT_ID) return jsonResponse(res, 400, { error: "环境变量账号只读" })
+        const body = await readJson(req)
+        if (!body) return jsonResponse(res, 400, { error: "invalid json" })
+        const patch: Parameters<typeof updateAccount>[1] = {}
+        if (typeof body.enabled === "boolean") patch.enabled = body.enabled
+        if (typeof body.pinned === "boolean") patch.pinned = body.pinned
+        if (typeof body.label === "string") patch.label = body.label
+        if (typeof body.maxConcurrent === "number") patch.maxConcurrent = body.maxConcurrent
+        const account = updateAccount(id, patch, this.env)
+        if (!account) return jsonResponse(res, 404, { error: "account not found" })
+        return jsonResponse(res, 200, { ok: true })
+      }
+      if (req.method === "DELETE") {
+        if (id === ENV_ACCOUNT_ID) return jsonResponse(res, 400, { error: "环境变量账号只读" })
+        const ok = deleteAccount(id, this.env)
+        return jsonResponse(res, ok ? 200 : 404, { ok })
+      }
+    }
+    jsonResponse(res, 404, { error: "not found" })
+  }
+
+  private pruneFlows(): void {
+    const now = Date.now()
+    for (const [id, state] of this.flows) {
+      if (state.status !== "pending" && now - state.startedAt > FLOW_TTL_MS) this.flows.delete(id)
+    }
+  }
+
+  private usageAccount(account: {
+    id: string
+    kind: "oauth" | "aksk" | "env"
+    label: string
+    credentials: { ak: string; sk: string; securityToken?: string }
+    record?: AccountRecord
+  }): AccountRecord {
+    if (account.record) return account.record
+    const aksk: AkskCredential = { accessKeyId: account.credentials.ak, secretAccessKey: account.credentials.sk }
+    if (account.credentials.securityToken) aksk.securityToken = account.credentials.securityToken
+    return {
+      id: account.id,
+      kind: "aksk",
+      label: account.label,
+      enabled: true,
+      pinned: false,
+      maxConcurrent: DEFAULT_ACCOUNT_MAX_CONCURRENT,
+      createdAt: 0,
+      aksk,
+    }
+  }
+
+  private async cachedState(account: {
+    id: string
+    kind: "oauth" | "aksk" | "env"
+    label: string
+    credentials: { ak: string; sk: string; securityToken?: string }
+    record?: AccountRecord
+  }): Promise<CachedState> {
+    const cached = this.stateCache.get(account.id)
+    if (cached && Date.now() - cached.at < STATE_TTL_MS) return cached
+    const usageRecord = this.usageAccount(account)
+    const [usage, welfare] = await Promise.all([
+      fetchAccountUsage(usageRecord, this.fetcher).catch((err: unknown) => {
+        return { windows: [], error: err instanceof Error ? err.message : String(err) } satisfies UsageReport
+      }),
+      account.kind === "oauth" && account.record
+        ? fetchDailyWelfare(account.record, this.fetcher).catch(() => null)
+        : Promise.resolve(null),
+    ])
+    const next: CachedState = {
+      at: Date.now(),
+      usage: usage.windows.length > 0 ? usage : null,
+      usageError: usage.error ?? null,
+      welfare,
+    }
+    this.stateCache.set(account.id, next)
+    return next
+  }
+
+  private async state(): Promise<Record<string, unknown>> {
+    const accounts = this.accountPool.list()
+    const views: AccountView[] = []
+    for (const entry of accounts) {
+      const cached = await this.cachedState({
+        id: entry.account.id,
+        kind: entry.account.kind,
+        label: entry.account.label,
+        credentials: entry.account.credentials,
+        ...(entry.account.record ? { record: entry.account.record } : {}),
+      })
+      const record = entry.account.record
+      views.push({
+        id: entry.account.id,
+        kind: entry.account.kind,
+        label: entry.account.label,
+        enabled: record?.enabled ?? true,
+        pinned: record?.pinned ?? false,
+        maxConcurrent: entry.account.maxConcurrent,
+        readOnly: entry.account.readOnly,
+        active: entry.active,
+        unhealthy: entry.unhealthy,
+        ak: maskAk(entry.account.credentials.ak),
+        expiresAt: record?.kind === "oauth" ? record.oauth?.expires_at ?? null : null,
+        stale: record?.stale === true,
+        lastError: record?.lastError ?? null,
+        createdAt: record?.createdAt ?? null,
+        lastUsedAt: record?.lastUsedAt ?? null,
+        usage: cached.usage,
+        usageError: cached.usageError,
+        welfare: cached.welfare,
+      })
+    }
+    const port = this.port()
+    return {
+      version: PLUGIN_VERSION,
+      provider: PROVIDER_ID,
+      config: {
+        openai_base_url: `http://${this.hostname}:${port}/v2`,
+        anthropic_base_url: `http://${this.hostname}:${port}/anthropic`,
+        api_key: OAUTH_DUMMY_KEY,
+        upstream: this.upstreamBase,
+        default_max_concurrent: DEFAULT_ACCOUNT_MAX_CONCURRENT,
+      },
+      accounts: views,
+      file: accountsFileSummary(),
+    }
+  }
+
+  private async claim(accountId?: string): Promise<Record<string, unknown>> {
+    const records = loadAccounts(this.env)
+    const candidates: AccountRecord[] = []
+    if (accountId) {
+      const record = records.accounts[accountId]
+      if (record && record.kind === "oauth" && record.enabled) candidates.push(record)
+    } else {
+      for (const id of records.order) {
+        const record = records.accounts[id]
+        if (record && record.kind === "oauth" && record.enabled && !record.stale) candidates.push(record)
+      }
+    }
+    if (candidates.length === 0) {
+      return { ok: false, message: "没有启用中的 OAuth 账号可领取签到（AK/SK 账号不支持签到）", results: [] }
+    }
+    const results: Array<{ id: string; label: string; state: string; amount: number; message: string }> = []
+    for (const record of candidates) {
+      const outcome = await claimDailyWelfare(record, this.fetcher)
+      results.push({ id: record.id, label: record.label, ...outcome })
+      if (outcome.state === "claimed") this.stateCache.delete(record.id)
+    }
+    return { ok: results.some((item) => item.state === "claimed" || item.state === "already"), results }
+  }
+
+  private async refresh(id: string): Promise<Record<string, unknown>> {
+    const record = loadAccounts(this.env).accounts[id]
+    if (!record || record.kind !== "oauth" || !record.oauth) {
+      return { ok: false, error: "不是 OAuth 账号" }
+    }
+    try {
+      const next = await refreshWebCredential(record.oauth, this.fetcher)
+      updateOAuthCredential(id, next, this.env)
+      this.stateCache.delete(id)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  private page(): string {
+    return PAGE_TEMPLATE.replace("__CSRF__", this.csrf).replace("__VERSION__", PLUGIN_VERSION)
+  }
+}
+
+function accountsFileSummary(): string {
+  try {
+    return accountsFilePathForDisplay()
+  } catch {
+    return "accounts.json"
+  }
+}
+
+function accountsFilePathForDisplay(): string {
+  return "~/.config/opencode/opencode-codearts/accounts.json"
+}
+
+const PAGE_TEMPLATE = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeArts 控制台</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f5f6f8; --card:#fff; --text:#1d2129; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; --ok:#16a34a; --warn:#d97706; --bad:#dc2626; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111827; --card:#1f2937; --text:#f3f4f6; --muted:#9ca3af; --line:#374151; --accent:#60a5fa; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width:1120px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:16px; }
+  .card h2 { font-size:16px; margin:0 0 12px; }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  .grow { flex:1; }
+  table { width:100%; border-collapse:collapse; }
+  th,td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); vertical-align:middle; font-size:13px; }
+  th { color:var(--muted); font-weight:500; white-space:nowrap; }
+  .badge { display:inline-block; padding:1px 7px; border-radius:999px; font-size:12px; border:1px solid var(--line); }
+  .badge.ok { color:var(--ok); border-color:var(--ok); }
+  .badge.warn { color:var(--warn); border-color:var(--warn); }
+  .badge.bad { color:var(--bad); border-color:var(--bad); }
+  .muted { color:var(--muted); }
+  .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; }
+  input[type=text],input[type=password],input[type=number] { background:transparent; color:inherit; border:1px solid var(--line); border-radius:7px; padding:6px 8px; font-size:13px; }
+  input[type=number] { width:58px; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:7px; padding:7px 12px; font-size:13px; cursor:pointer; }
+  button.secondary { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  button.danger { background:transparent; color:var(--bad); border:1px solid var(--bad); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .switch { position:relative; display:inline-block; width:38px; height:21px; }
+  .switch input { opacity:0; width:0; height:0; }
+  .slider { position:absolute; inset:0; background:#9ca3af; border-radius:999px; transition:.15s; }
+  .slider:before { content:""; position:absolute; width:17px; height:17px; left:2px; top:2px; background:#fff; border-radius:50%; transition:.15s; }
+  .switch input:checked + .slider { background:var(--accent); }
+  .switch input:checked + .slider:before { transform:translateX(17px); }
+  .copy { cursor:pointer; color:var(--accent); font-size:12px; margin-left:6px; }
+  .toast { position:fixed; right:20px; bottom:20px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 16px; box-shadow:0 8px 24px rgba(0,0,0,.15); max-width:440px; white-space:pre-wrap; display:none; }
+  .form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; }
+  label.field { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
+  .hint { font-size:12px; color:var(--muted); margin-top:8px; }
+  .claim-result { margin-top:12px; font-size:13px; }
+  .claim-result div { padding:3px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>CodeArts 控制台 <span class="muted" style="font-size:13px">v__VERSION__</span></h1>
+  <div class="sub">本地多账号管理 · OAuth / AK/SK · 一键签到 · 积分与过期时间</div>
+
+  <div class="card">
+    <h2>接入信息</h2>
+    <table>
+      <tr><th style="width:180px">OpenAI Base URL</th><td class="mono" id="openai-base"></td></tr>
+      <tr><th>Anthropic Base URL</th><td class="mono" id="anthropic-base"></td></tr>
+      <tr><th>API Key</th><td class="mono" id="api-key"></td></tr>
+      <tr><th>说明</th><td class="muted">API Key 只是本地代理的占位值，代理不校验；请勿把 17228 暴露到公网。</td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:12px">
+      <h2 class="grow" style="margin:0">账号</h2>
+      <button id="claim-all">一键签到</button>
+      <button class="secondary" id="refresh-state">刷新</button>
+    </div>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>启用</th><th>名称</th><th>类型</th><th>状态</th><th>AK</th><th>过期时间</th><th>剩余积分</th><th>并发上限</th><th>今日签到</th><th>操作</th></tr></thead>
+        <tbody id="accounts"></tbody>
+      </table>
+    </div>
+    <div class="hint">环境变量（兜底）账号只读，始终作为最后一个候选；每个账号的并发上限默认 3，可按账号调整（1–16）。</div>
+    <div class="claim-result" id="claim-result"></div>
+  </div>
+
+  <div class="card">
+    <h2>添加 OAuth 账号</h2>
+    <div class="row">
+      <button id="oauth-start">登录新账号</button>
+      <span class="muted" id="oauth-status"></span>
+    </div>
+    <div class="hint">点击后会在新标签页打开华为云授权页；登录完成会自动保存到本机，可添加多个账号。</div>
+  </div>
+
+  <div class="card">
+    <h2>添加 AK/SK 账号</h2>
+    <div class="form-grid">
+      <label class="field">备注<input type="text" id="aksk-label" placeholder="例如：备用账号"></label>
+      <label class="field">Access Key<input type="text" id="aksk-ak" autocomplete="off"></label>
+      <label class="field">Secret Key<input type="password" id="aksk-sk" autocomplete="off"></label>
+      <label class="field">Security Token（可选）<input type="password" id="aksk-token" autocomplete="off"></label>
+    </div>
+    <div class="row" style="margin-top:12px"><button id="aksk-add">添加 AK/SK 账号</button></div>
+    <div class="hint">AK/SK 账号可用于聊天和查询积分，但不能领取每日签到（福利接口需要 OAuth 的 web token）。</div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const CSRF = "__CSRF__";
+const $ = (id) => document.getElementById(id);
+function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function toast(msg) { const el = $("toast"); el.textContent = msg; el.style.display = "block"; clearTimeout(toast._t); toast._t = setTimeout(() => el.style.display = "none", 5000); }
+async function api(path, options) {
+  const opts = Object.assign({ headers: {} }, options || {});
+  if (opts.method && opts.method !== "GET") opts.headers["x-codearts-csrf"] = CSRF;
+  if (opts.body && !opts.headers["content-type"]) opts.headers["content-type"] = "application/json";
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || data.message || ("HTTP " + res.status));
+  return data;
+}
+function fmtExpiry(iso) {
+  if (!iso) return "长期";
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return esc(iso);
+  const d = new Date(t);
+  const s = d.toLocaleString("zh-CN", { hour12: false });
+  return (t < Date.now() ? "已过期 " : "") + s;
+}
+function creditText(usage) {
+  if (!usage || !usage.windows || usage.windows.length === 0) return "—";
+  const total = usage.windows.find(w => w.name === "总积分") || usage.windows[0];
+  return "剩余 " + Math.round(total.remaining) + " / " + Math.round(total.limit);
+}
+function statusText(a) {
+  if (!a.enabled) return ["已停用", "bad"];
+  if (a.stale) return ["需重新登录", "bad"];
+  if (a.expiresAt && Date.parse(a.expiresAt) < Date.now()) return ["已过期", "bad"];
+  if (a.unhealthy) return ["异常冷却中", "warn"];
+  if (a.active > 0) return ["使用中 " + a.active, "ok"];
+  return ["正常", "ok"];
+}
+function welfareText(w) {
+  if (!w) return "—";
+  if (w.claimable) return "可领 " + Math.round(w.amount || 0);
+  if (w.claimedToday) return "今日已领";
+  return "不可用";
+}
+async function load() {
+  const data = await api("/api/console/state");
+  $("openai-base").innerHTML = esc(data.config.openai_base_url) + '<span class="copy" data-copy="' + esc(data.config.openai_base_url) + '">复制</span>';
+  $("anthropic-base").innerHTML = esc(data.config.anthropic_base_url) + '<span class="copy" data-copy="' + esc(data.config.anthropic_base_url) + '">复制</span>';
+  $("api-key").innerHTML = esc(data.config.api_key) + '<span class="copy" data-copy="' + esc(data.config.api_key) + '">复制</span>';
+  const tbody = $("accounts");
+  tbody.innerHTML = "";
+  for (const a of data.accounts) {
+    const tr = document.createElement("tr");
+    const [st, cls] = statusText(a);
+    const disabled = a.readOnly;
+    tr.innerHTML =
+      '<td>' + (disabled ? '<span class="muted">固定</span>' :
+        '<label class="switch"><input type="checkbox" data-action="enabled" ' + (a.enabled ? "checked" : "") + '><span class="slider"></span></label>') + '</td>' +
+      '<td>' + esc(a.label) + (a.pinned ? ' <span class="badge">置顶</span>' : '') + '</td>' +
+      '<td><span class="badge">' + (a.kind === "oauth" ? "OAuth" : a.kind === "aksk" ? "AK/SK" : "环境变量") + '</span></td>' +
+      '<td><span class="badge ' + cls + '">' + st + '</span></td>' +
+      '<td class="mono">' + esc(a.ak) + '</td>' +
+      '<td>' + fmtExpiry(a.expiresAt) + '</td>' +
+      '<td title="' + esc((a.usage && a.usage.windows || []).map(w => w.name + ": " + Math.round(w.remaining) + "/" + Math.round(w.limit)).join("\\n")) + '">' + (a.usageError ? '<span class="badge bad">查询失败</span>' : creditText(a.usage)) + '</td>' +
+      '<td><input type="number" min="1" max="16" value="' + a.maxConcurrent + '" data-action="maxConcurrent" ' + (disabled ? "disabled" : "") + '></td>' +
+      '<td>' + welfareText(a.welfare) + '</td>' +
+      '<td style="white-space:nowrap">' +
+        (disabled ? '' : '<button class="secondary" data-action="pin">' + (a.pinned ? "取消置顶" : "置顶") + '</button> ') +
+        (a.kind === "oauth" && !disabled ? '<button class="secondary" data-action="refresh">刷新</button> ' : '') +
+        (disabled ? '' : '<button class="danger" data-action="delete">删除</button>') +
+      '</td>';
+    tr.dataset.id = a.id;
+    tbody.appendChild(tr);
+  }
+  tbody.querySelectorAll('[data-action="enabled"]').forEach(el => el.addEventListener("change", async (ev) => {
+    const tr = ev.target.closest("tr"); try { await api("/api/console/accounts/" + encodeURIComponent(tr.dataset.id), { method: "PATCH", body: JSON.stringify({ enabled: ev.target.checked }) }); toast("已更新启用状态"); load(); } catch (e) { toast(String(e)); }
+  }));
+  tbody.querySelectorAll('[data-action="maxConcurrent"]').forEach(el => el.addEventListener("change", async (ev) => {
+    const tr = ev.target.closest("tr"); try { await api("/api/console/accounts/" + encodeURIComponent(tr.dataset.id), { method: "PATCH", body: JSON.stringify({ maxConcurrent: Number(ev.target.value) }) }); toast("并发上限已更新"); } catch (e) { toast(String(e)); }
+  }));
+  tbody.querySelectorAll('[data-action="pin"]').forEach(el => el.addEventListener("click", async (ev) => {
+    const tr = ev.target.closest("tr"); const current = ev.target.textContent === "取消置顶"; try { await api("/api/console/accounts/" + encodeURIComponent(tr.dataset.id), { method: "PATCH", body: JSON.stringify({ pinned: !current }) }); toast("已更新置顶"); load(); } catch (e) { toast(String(e)); }
+  }));
+  tbody.querySelectorAll('[data-action="refresh"]').forEach(el => el.addEventListener("click", async (ev) => {
+    const tr = ev.target.closest("tr"); try { await api("/api/console/accounts/" + encodeURIComponent(tr.dataset.id) + "/refresh", { method: "POST" }); toast("凭证已刷新"); load(); } catch (e) { toast(String(e)); }
+  }));
+  tbody.querySelectorAll('[data-action="delete"]').forEach(el => el.addEventListener("click", async (ev) => {
+    const tr = ev.target.closest("tr"); if (!confirm("确定删除该账号？")) return; try { await api("/api/console/accounts/" + encodeURIComponent(tr.dataset.id), { method: "DELETE" }); toast("账号已删除"); load(); } catch (e) { toast(String(e)); }
+  }));
+  document.querySelectorAll(".copy").forEach(el => el.addEventListener("click", async () => { try { await navigator.clipboard.writeText(el.dataset.copy); toast("已复制"); } catch { toast("复制失败"); } }));
+}
+$("refresh-state").addEventListener("click", () => load().catch(e => toast(String(e))));
+$("oauth-start").addEventListener("click", async () => {
+  const win = window.open("about:blank", "_blank");
+  try {
+    const res = await api("/api/console/oauth/start", { method: "POST" });
+    $("oauth-status").innerHTML = '等待浏览器授权… <a href="' + esc(res.login_url) + '" target="_blank">打开授权页</a>';
+    if (win) win.location.href = res.login_url;
+    const timer = setInterval(async () => {
+      try {
+        const st = await api("/api/console/oauth/status?flow=" + encodeURIComponent(res.flow_id));
+        if (st.status === "done") { clearInterval(timer); $("oauth-status").textContent = "登录成功"; toast("OAuth 账号已添加"); load(); }
+        else if (st.status === "error") { clearInterval(timer); $("oauth-status").textContent = "登录失败：" + (st.error || ""); }
+      } catch (e) { clearInterval(timer); $("oauth-status").textContent = String(e); }
+    }, 2000);
+  } catch (e) { toast(String(e)); }
+});
+$("aksk-add").addEventListener("click", async () => {
+  try {
+    await api("/api/console/accounts/aksk", { method: "POST", body: JSON.stringify({
+      label: $("aksk-label").value, accessKeyId: $("aksk-ak").value, secretAccessKey: $("aksk-sk").value, securityToken: $("aksk-token").value
+    })});
+    $("aksk-label").value = ""; $("aksk-ak").value = ""; $("aksk-sk").value = ""; $("aksk-token").value = "";
+    toast("AK/SK 账号已添加"); load();
+  } catch (e) { toast(String(e)); }
+});
+$("claim-all").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/console/claim", { method: "POST" });
+    const box = $("claim-result");
+    if (!res.results || res.results.length === 0) { box.textContent = res.message || "没有可签到的账号"; return; }
+    box.innerHTML = res.results.map(r => '<div><b>' + esc(r.label) + '</b>：' + esc(r.state === "claimed" ? ("成功 +" + r.amount) : r.state === "already" ? "今日已领" : "失败：" + r.message) + '</div>').join("");
+    load();
+  } catch (e) { toast(String(e)); }
+});
+load().catch(e => toast(String(e)));
+setInterval(() => load().catch(() => {}), 30000);
+</script>
+</body>
+</html>`

@@ -1,13 +1,11 @@
 // Web login CLI: `npm run login`.
 //
 // Opens the CodeArts portal (or prints the URL), waits for the loopback
-// callback, and saves the credential to
-// ~/.config/opencode/opencode-codearts/web-auth.json (mode 0600).
-//
-// The model API still prefers CODEARTS_CLI_AK / CODEARTS_CLI_SK; this login is
-// the fallback for model calls.
+// callback, and saves the credential both to the legacy web-auth.json and to
+// the multi-account pool used by the web console.
 
 import fs from "node:fs"
+import { upsertOAuthAccount } from "./accounts.js"
 import { startWebLogin } from "./web-auth.js"
 
 const URL_FILE = "/tmp/opencode-codearts-login-url.txt"
@@ -27,13 +25,15 @@ async function main(): Promise<void> {
   console.log("Waiting for the browser callback (up to 3 minutes)...")
 
   const credential = await started.result
+  const account = upsertOAuthAccount(credential)
   console.log("")
   console.log(
     `Logged in${credential.user_name ? ` as ${credential.user_name}` : ""}.`,
   )
   console.log(`Web user token: ${credential.user_token ? "yes" : "no"}`)
   console.log(`Credentials expire at: ${credential.expires_at || "unknown"}`)
-  console.log("Saved to ~/.config/opencode/opencode-codearts/web-auth.json")
+  console.log(`Added to the account pool as ${account.id} (${account.label}).`)
+  console.log("Legacy fallback saved to ~/.config/opencode/opencode-codearts/web-auth.json")
 }
 
 main().catch((err) => {

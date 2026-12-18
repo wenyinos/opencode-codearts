@@ -13,7 +13,7 @@
 - **所有请求直连华为云**，不使用系统代理或第三方转发。
 - opencode 自己的后台 service 与本代理是两件事：可以独立停用 opencode daemon，同时保留本代理的 systemd 服务。
 
-当前版本：`1.2.6`。最近一次发布：`v1.2.6`。
+当前版本：`1.3.0`。最近一次发布：`v1.3.0`。
 
 ## 2. 技术栈与硬约束
 
@@ -40,6 +40,10 @@
 | `src/signing.ts` | SDK-HMAC-SHA256 签名，额外请求头也参与签名 |
 | `src/transport-security.ts` | 可选 SM4-GCM 传输加密：P-256 密钥交换、请求加密、SSE 逐帧解密、明文回退 |
 | `src/credentials.ts` | 凭据解析顺序和掩码 |
+| `src/accounts.ts` | 多账号存储、迁移、CRUD（`accounts.json` 0600） |
+| `src/account-pool.ts` | 每账号并发槽位、选择、热备冷却与切换 |
+| `src/welfare.ts` | 福利中心每日签到、账号积分统计 |
+| `src/web-console.ts` | `/dashboard` 页面、控制台 API、CSRF/Host 校验 |
 | `src/config.ts` | 端点、端口、模型目录接口、默认参数、日志 |
 | `src/builtin-models.ts` | 9 个内置模型的完整静态快照（2026-12-05，含 `model_mode`） |
 | `src/models.ts` | 实时模型、快照、旧快照补全、用户模型合并 |
@@ -56,43 +60,48 @@
 ```bash
 npm install
 npm run typecheck     # tsc --noEmit
-npm test              # Vitest，当前 117 项
+npm test              # Vitest，当前 140 项
 npm run build         # 更新 dist/
 npm run start:proxy   # 直接启动代理
 npm start             # 可选 supervisor
 npm run print-provider
 ```
 
-网页登录：
+登录：
 
-```bash
-npm run login
-```
+- 浏览器打开 `http://127.0.0.1:17228/dashboard`，通过网页控制台登录/管理 OAuth 账号。
+- `npm run login` 仍可从命令行发起 OAuth，并写入账号池（旧 `web-auth.json` 兼容保存）。
 
-> 早期的可选每日签到（Cookie 导入 + systemd timer）已在 1.1.1 移除：网页登录态
-> 频繁失效，无法可靠自动执行。不要再把签到相关脚本、路由或 npm scripts 加回来。
+> 早期的可选每日签到（Cookie 导入 + systemd timer）已在 1.1.1 移除。现在的签到是
+> 网页控制台里的手动「一键签到」，只支持启用中的 OAuth 账号；不要再加回自动 Cookie
+> 签到脚本或 timer。
 
 ## 5. 凭据与运行环境
 
 凭据解析顺序：
 
-1. 进程环境 `CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`。
-2. `CODEARTS_ENV_FILE` 指定文件。
-3. 当前 shell profile（zsh/bash/fish/sh，按实际 `$SHELL` 适配）。
-4. `web-auth.json` 中的 TUI 登录凭据（仅兜底）。
+1. `accounts.json` 中启用中的账号（OAuth / AK-SK，按置顶 → 顺序）。
+2. 进程环境 `CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`。
+3. `CODEARTS_ENV_FILE` 指定文件。
+4. 当前 shell profile（zsh/bash/fish/sh，按实际 `$SHELL` 适配）。
+5. 旧 `web-auth.json`（仅兼容兜底）。
 
 可选 `CODEARTS_CLI_SECURITY_TOKEN` 用于临时 STS 凭据。
 
-- AK/SK 不落盘。
-- web 登录凭据：`~/.config/opencode/opencode-codearts/web-auth.json`（0600）。
-- `CODEARTS_DISABLE_PROFILE=1` 只关闭 profile 解析，不影响 web 登录兜底。
+- AK/SK 环境变量不落盘；网页控制台录入的账号保存在
+  `~/.config/opencode/opencode-codearts/accounts.json`（0600）。
+- 旧 web 登录凭据 `web-auth.json`（0600）在首次启动时迁移为一条 OAuth 账号，
+  并备份 `web-auth.json.bak`。
+- `CODEARTS_DISABLE_PROFILE=1` 只关闭 profile 解析，不影响账号池或 web 登录兜底。
+- `CODEARTS_ACCOUNTS_FILE` 可覆盖账号文件路径（测试用）；`CODEARTS_DISABLE_ACCOUNTS=1`
+  关闭账号池读取（测试用，显式文件路径时仍生效）。
 
 常用环境变量：
 
 | 变量 | 默认 | 用途 |
 | --- | --- | --- |
 | `CODEARTS_PROXY_PORT` | `17228` | 本地端口 |
-| `CODEARTS_MAX_CONCURRENCY` | `3` | 同时打到上游的 chat 数 |
+| `CODEARTS_MAX_CONCURRENCY` | `3` | 每个账号默认并发上限（网页可逐号覆盖） |
 | `CODEARTS_MAX_QUEUE` | `3` | 排队上限，0 为不排队 |
 | `CODEARTS_QUEUE_COOLDOWN_SEC` | `1` | 排队冷却秒数 |
 | `CODEARTS_ANTHROPIC_MODEL` | `glm-5.3-flash` | Anthropic 模型映射 |
@@ -108,7 +117,10 @@ npm run login
 - `GET /models`、`/v2/models`、`/models/<id>`：模型目录和单个模型完整元数据。
 - `GET /usage`：积分用量，含 `amount`（已用）与 `remaining`（剩余）。
 - `GET /status`、`GET /health`：状态和存活检查。
-- `GET /login`、`GET /logout`：TUI web 登录与清除 web 凭据。
+- `GET /dashboard`：多账号网页控制台（`GET /` 302 到此）；`/api/console/*` 提供账号、
+  OAuth 登录、积分/签到、启停/并发上限等 API（修改类请求需 CSRF token）。
+- 旧的 `GET /login`、`GET /logout` 已移除，登录统一走控制台（`npm run login` 仍可作为
+  命令行 OAuth 入口）。
 
 ## 7. OpenAI 请求处理顺序
 
@@ -125,8 +137,12 @@ npm run login
    - 优先请求头 `x-session-id`，也接受 `x-ot-session-id` / `user-session-id`；
    - opencode 没有合适请求头时，使用请求体 `prompt_cache_key`；
    - 最终映射为上游 `x-ot-session-id` 和 `user-session-id`，并通过 `extraHeaders` 纳入签名。
-9. 进入并发闸门，再签名并直连上游。
-   - `CODEARTS_TRANSPORT_ENCRYPT=1` 时先协商 P-256 会话密钥，SM4-GCM 加密请求体
+9. 设置全局 gate 上限为所有启用账号并发之和，进入 gate；再从账号池取一个有空闲槽位
+   的账号，签名并直连上游。
+   - 账号池优先置顶/顺序，跳过停用、失效和冷却中的账号；OAuth 到期前自动刷新。
+   - 401/403、`APIG.0301`、签名失败、`TM.000010051`（无权调用模型）或会话配额耗尽时，
+     冷却该账号并切换到下一个启用账号重试（每请求最多 2 次）。
+   - `CODEARTS_TRANSPORT_ENCRYPT=1` 时按账号协商 P-256 会话密钥，SM4-GCM 加密请求体
      （base64 文本），用密文重新签名且只签基础头；失败自动回退明文。
 10. 补齐 CodeArts CLI 风控/追踪头：`x-ot-trace-id`、`x-ot-span-id`、`x-snap-traceid`、
     `x-ot-session-id`、`x-ot-parent-session-id`、`user-session-id`、`x-session-affinity`、
@@ -171,13 +187,17 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 ## 9. 并发与会话语义
 
-- 本地上限：3 并发、3 队列、1 秒冷却。
-- 队列满：`429 codearts_queue_full`。
-- 上游 `TM.00001041` / 并发会话上限：改写为 `429 codearts_concurrency_limit`。
+- 每个账号默认 3 并发（`CODEARTS_MAX_CONCURRENCY` 可改默认值，网页可逐号设 1–16）。
+- 账号满额自动分流到下一个启用账号；所有账号都满才进入有界队列（3）、1 秒冷却，
+  队列满返回 `429 codearts_queue_full`。
+- 上游 `TM.00001041` / 并发会话上限：该账号短暂避让并尝试换号；全部账号不可用才改写为
+  `429 codearts_concurrency_limit`。
+- 401/403/签名错误/`TM.000010051`：热备切换，冷却当前账号并重试下一个。
+- OAuth 到期前自动刷新；refresh token 永久失败标记 `stale`，控制台提示重新登录。
 - ZCode/opencode 的会话上下文由客户端通过 messages 携带；**切模型不等于客户端新建会话**。
 - 如果代理不传上游会话 ID，连续切模型会被上游当成新会话，3 次后第 4 次 429。
 - 同一会话必须复用上游 `x-ot-session-id` / `user-session-id`；不同会话仍受 3 会话额度限制。
-- `/status`、`/models`、`/usage` 不占 chat 并发槽位。
+- `/status`、`/models`、`/usage`、`/dashboard` 不占 chat 并发槽位。
 
 ## 10. 模型目录
 
@@ -224,7 +244,7 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 ## 13. 测试与实测要求
 
-当前为 **117 项 Vitest 测试，13 个测试文件**。
+当前为 **140 项 Vitest 测试，18 个测试文件**。
 
 除单元测试外，涉及客户端兼容时至少做以下实测：
 
@@ -243,7 +263,10 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 - 行为变化同步更新 `README.md` 和 `DESIGN.md`，测试数量保持准确。
 - 常规发布流程：文档 → typecheck/test/build → commit → annotated tag → push main/tag → GitHub release。
 - 重发同一版本只在用户明确要求时进行；不要擅自 force push 或移动 tag。
-- 当前 `v1.2.6`：`@opencode-ai/plugin` 从 `dependencies` 移到 `devDependencies`（仅类型
+- 当前 `v1.3.0`：新增多账号网页控制台（`/dashboard`）——OAuth/AK-SK 账号管理、独立启停/
+  置顶/并发上限、积分与过期时间、一键签到；新增账号池热备切换与按账号并发分流；环境变量
+  保留为只读兜底；移除 `/login` `/logout`；旧 `web-auth.json` 自动迁移。测试 140 项 / 18 文件。
+- `v1.2.6`：`@opencode-ai/plugin` 从 `dependencies` 移到 `devDependencies`（仅类型
   检查，独立代理部署不安装）；新增 `.github/workflows/ci.yml`（Node 20/22 的
   typecheck/test/build + dist 同步检查）。无运行时行为变化。
 - `v1.2.5` 同步 CodeArts CLI 26.12.5 的客户端版本头；协议、端点、SM4-GCM 与
@@ -288,7 +311,7 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 ## 16. 完成定义（DoD）
 
-- 回归测试覆盖问题，117 项或更新后的全部测试通过。
+- 回归测试覆盖问题，140 项或更新后的全部测试通过。
 - typecheck/build 通过，`dist/` 同步。
 - 文档、测试计数、故障排查说明同步。
 - 服务已重启并完成必要的真实请求验证。

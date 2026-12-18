@@ -10,6 +10,7 @@ export default defineConfig({
     env: {
       OPENCODE_CONFIG_DIR: "/tmp/opencode-codearts-vitest-config",
       CODEARTS_DISABLE_PROFILE: "1",
+      CODEARTS_DISABLE_ACCOUNTS: "1",
       HTTP_PROXY: "",
       HTTPS_PROXY: "",
       http_proxy: "",

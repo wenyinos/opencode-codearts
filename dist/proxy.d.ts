@@ -32,9 +32,11 @@ export declare class CodeArtsProxy {
     private readonly fetcher;
     private readonly env;
     private readonly gate;
+    private readonly accountPool;
+    private readonly webConsole;
     private server;
-    /** SM4-GCM session key, only used when CODEARTS_TRANSPORT_ENCRYPT is on. */
-    private transportKey;
+    /** SM4-GCM session keys, one per account (STS credentials differ). */
+    private readonly transportKeys;
     constructor(options?: CodeArtsProxyOptions);
     start(): Promise<void>;
     stop(): Promise<void>;

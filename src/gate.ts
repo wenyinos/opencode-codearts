@@ -25,7 +25,7 @@ interface Waiter {
 }
 
 export class ConcurrencyGate {
-  private readonly limit: number
+  private limit: number
   private readonly cooldownMs: number
   private readonly maxQueue: number
   private active = 0
@@ -35,6 +35,11 @@ export class ConcurrencyGate {
     this.limit = Math.max(1, Math.floor(limit))
     this.cooldownMs = Math.max(0, cooldownMs)
     this.maxQueue = Math.max(0, Math.floor(maxQueue))
+  }
+
+  /** Resize the global limit when the number of enabled accounts changes. */
+  setLimit(limit: number): void {
+    this.limit = Math.max(1, Math.floor(limit))
   }
 
   /**
