@@ -298,6 +298,10 @@ CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041
   卸载脚本会同时清理早期版本遗留的 `opencode-codearts-signin.*` 单元。
 - `src/print-provider.ts`（`npm run print-provider`）：输出 opencode 的 provider 配置，
   供“独立代理、不挂插件列表”的用法。
+- **远程服务器**：代理仍监听 `127.0.0.1:17228`，客户端用
+  `ssh -N -L 17228:127.0.0.1:17228 user@server` 建立本地转发；OAuth 回调使用服务器侧的
+  随机端口，无法复用该隧道，因此远程 OAuth 登录/签到需在服务器本机完成，或使用 AK/SK。
+  详见 README「服务器端使用（SSH 端口转发）」。
 
 ## 十、模块与文件
 

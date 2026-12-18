@@ -313,6 +313,105 @@ HuggingFace / ModelScope 的官方 `config.json` 与 safetensors 统计核对参
 - **即时生效**：账号开关、置顶、并发上限写入 `accounts.json`（0600），改完立即影响
   新请求，不需要重启代理。
 
+## 服务器端使用（SSH 端口转发）
+
+代理默认只监听服务器自己的 `127.0.0.1:17228`，不需要也不应该在服务器防火墙上开放 17228。
+在本机建立 SSH 本地端口转发即可把服务映射到本机回环地址，流量经 SSH 加密。
+
+### 1. 服务器准备
+
+- Node.js ≥ 20，把仓库放到服务器（例如 `/opt/opencode-codearts`）。
+- `dist/` 已提交，只装运行依赖即可：
+  ```bash
+  npm ci --omit=dev
+  ```
+- 启动代理（二选一）：
+  ```bash
+  npm run start:proxy
+  # 或安装 systemd user 服务
+  bash scripts/install-autostart.sh
+  ```
+- 保持默认监听 `127.0.0.1:17228`，不要改成 `0.0.0.0` 或公网地址。
+- 凭据：在服务器上设置 `CODEARTS_CLI_AK/SK`（`~/.zshrc` 或 systemd 环境），或通过隧道打开
+  控制台录入 AK/SK。环境变量不落盘。
+
+### 2. 本机建立隧道
+
+```bash
+ssh -N -L 17228:127.0.0.1:17228 user@server
+```
+
+- `-N` 表示只做端口转发，不执行远程命令。
+- 如果本机 17228 已被本地代理占用，改用其他本机端口：
+  ```bash
+  ssh -N -L 27228:127.0.0.1:17228 user@server
+  ```
+  之后客户端 Base URL 改为 `http://127.0.0.1:27228/v2`（Anthropic 为 `.../anthropic`）。
+
+写入 `~/.ssh/config` 便于长期使用：
+
+```sshconfig
+Host codearts-server
+  HostName <server-ip>
+  User <user>
+  LocalForward 17228 127.0.0.1:17228
+  ServerAliveInterval 30
+  ServerAliveCountMax 3
+```
+
+```bash
+ssh -N codearts-server
+```
+
+### 3. 验证与客户端配置
+
+```bash
+curl -s http://127.0.0.1:17228/status
+curl -s http://127.0.0.1:17228/v2/models | head
+```
+
+- 控制台：<http://127.0.0.1:17228/dashboard>
+- OpenAI Base URL：`http://127.0.0.1:17228/v2`
+- Anthropic Base URL：`http://127.0.0.1:17228/anthropic`
+- API Key：`opencode-oauth-dummy-key`（本地代理不校验）
+
+### 4. 本机开机自动保持隧道（可选）
+
+`~/.config/systemd/user/codearts-tunnel.service`：
+
+```ini
+[Unit]
+Description=CodeArts proxy SSH tunnel
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -L 17228:127.0.0.1:17228 user@server
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now codearts-tunnel.service
+```
+
+也可以改用 `autossh`。
+
+### 5. 远程 OAuth 登录的限制
+
+控制台页面可以通过隧道打开，但 OAuth 回调服务器运行在**服务器**的
+`127.0.0.1:<随机端口>`，浏览器在**本机**会被重定向到 `http://127.0.0.1:<随机端口>/oauth/callback`；
+隧道没有转发这个临时端口，所以远程控制台里的「登录新账号」通常无法完成回调。
+
+- 只聊天、查积分：在服务器上使用 AK/SK 账号即可（AK/SK 不能签到）。
+- 需要 OAuth 和签到：在服务器本机用浏览器完成一次 OAuth，或从能直接访问服务器回环的机器
+  操作；也可以把 `accounts.json` 以 0600 权限安全复制到服务器的
+  `~/.config/opencode/opencode-codearts/accounts.json`。同一个 OAuth 账号的 refresh token
+  是一次性的，不要让两个实例同时续期，否则会互相刷失效。
+
 ## 本地代理接口
 
 默认 `http://127.0.0.1:17228`，刻意避开 `opencode-deveco` 的 `17128`：
@@ -464,6 +563,8 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 
 ## 版本记录
 
+- **1.3.1**：README 增加服务器端 SSH 端口转发部署说明（`ssh -L`、systemd 隧道服务、
+  远程 OAuth 回调限制）；无运行时行为变化，140 项测试不变。
 - **1.3.0**：新增多账号网页控制台 `GET /dashboard`：OAuth / AK-SK 账号管理、独立启停/置顶/
   并发上限（1–16）、剩余积分与过期时间、每日签到状态、一键签到；新增账号池热备切换
   （401/403/签名失败/会话配额耗尽自动换号）与按账号并发分流；环境变量保留为只读兜底；
@@ -511,6 +612,8 @@ Anthropic (`/anthropic/v1/messages`) APIs on `127.0.0.1:17228` (override with
 and pins `NO_PROXY=*` when a proxy environment is present.
 
 `GET /usage` now includes `remaining` and `display_remaining` for each credit bucket.
+1.3.1 adds a server-deployment section covering SSH local port forwarding and the remote
+OAuth callback caveat; no runtime changes.
 1.3.0 adds the multi-account web console at `/dashboard`: OAuth and AK/SK accounts with
 independent enable/pin/per-account concurrency settings, per-account credits and expiry,
 a one-click daily check-in, hot-standby failover on auth/session errors, and per-account

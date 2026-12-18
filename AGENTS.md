@@ -13,7 +13,7 @@
 - **所有请求直连华为云**，不使用系统代理或第三方转发。
 - opencode 自己的后台 service 与本代理是两件事：可以独立停用 opencode daemon，同时保留本代理的 systemd 服务。
 
-当前版本：`1.3.0`。最近一次发布：`v1.3.0`。
+当前版本：`1.3.1`。最近一次发布：`v1.3.1`。
 
 ## 2. 技术栈与硬约束
 
@@ -214,6 +214,9 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 - V2 provider 包使用 `@opencode/ai/providers/openai-compatible`；V1/独立 provider 配置保留 `@ai-sdk/openai-compatible`。
 - 插件先探测 17228：已有 systemd/手动代理就复用；没有才在 opencode 进程内启动临时代理，进程退出即关闭。
 - 主部署方式是 `opencode-codearts.service`（systemd user）。
+- 远程服务器部署保持监听 `127.0.0.1:17228`，客户端用 `ssh -N -L 17228:127.0.0.1:17228 user@server`
+  建立本地转发；OAuth 回调随机端口无法复用该隧道，远程签到/登录需在服务器本机完成或用 AK/SK。
+  详见 README「服务器端使用（SSH 端口转发）」。
 - opencode 后台 service 的停用状态在 `~/.config/opencode/service.json`，不要误改 `opencode.json`。
 - 不留下独立插件 daemon。
 
@@ -263,7 +266,9 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 - 行为变化同步更新 `README.md` 和 `DESIGN.md`，测试数量保持准确。
 - 常规发布流程：文档 → typecheck/test/build → commit → annotated tag → push main/tag → GitHub release。
 - 重发同一版本只在用户明确要求时进行；不要擅自 force push 或移动 tag。
-- 当前 `v1.3.0`：新增多账号网页控制台（`/dashboard`）——OAuth/AK-SK 账号管理、独立启停/
+- 当前 `v1.3.1`：README 新增服务器端 SSH 端口转发说明（`ssh -L`、systemd 隧道服务、
+  远程 OAuth 回调限制）；无运行时行为变化，140 项测试不变。
+- `v1.3.0`：新增多账号网页控制台（`/dashboard`）——OAuth/AK-SK 账号管理、独立启停/
   置顶/并发上限、积分与过期时间、一键签到；新增账号池热备切换与按账号并发分流；环境变量
   保留为只读兜底；移除 `/login` `/logout`；旧 `web-auth.json` 自动迁移。测试 140 项 / 18 文件。
 - `v1.2.6`：`@opencode-ai/plugin` 从 `dependencies` 移到 `devDependencies`（仅类型
