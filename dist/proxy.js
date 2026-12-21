@@ -25,6 +25,7 @@ import { anthropicToOpenaiChat, openaiChatStreamToAnthropic, openaiChatToAnthrop
 import { credentialStatus, resolveCredentials, } from "./credentials.js";
 import { ENV_ACCOUNT_ID, migrateLegacyWebAuth } from "./accounts.js";
 import { AccountPool } from "./account-pool.js";
+import { AutoClaimScheduler } from "./auto-claim.js";
 import { ConcurrencyGate } from "./gate.js";
 import { directFetch, installDirectNetworkPolicy } from "./http.js";
 import { catalogFromRemote, fetchRemoteModels, loadPersistedModels, persistModels, } from "./models.js";
@@ -283,6 +284,7 @@ export class CodeArtsProxy {
     env;
     gate;
     accountPool;
+    autoClaim;
     webConsole;
     optionMaxConcurrency;
     optionMaxQueue;
@@ -315,6 +317,14 @@ export class CodeArtsProxy {
             accountPool: this.accountPool,
             onSettingsChange: () => this.applySettings(),
         });
+        this.autoClaim = new AutoClaimScheduler({
+            env: this.env,
+            fetcher: this.fetcher,
+            enabled: () => this.env.CODEARTS_DISABLE_AUTO_CLAIM !== "1" && effectiveSettings(this.env).autoClaim,
+            onReport: (report) => {
+                this.webConsole.setAutoClaimReport(report);
+            },
+        });
     }
     /**
      * Apply persisted console settings to the live proxy: log level, default
@@ -329,6 +339,7 @@ export class CodeArtsProxy {
         this.gate.setMaxQueue(this.optionMaxQueue ?? settings.maxQueue);
         this.gate.setCooldownMs(this.optionCooldownMs ?? settings.queueCooldownSec * 1000);
         this.gate.setLimit(this.accountPool.totalCapacity());
+        this.autoClaim.setEnabled(settings.autoClaim);
     }
     async start() {
         this.applySettings();
@@ -377,6 +388,7 @@ export class CodeArtsProxy {
         log.info(`  info:  GET  /status  /models  /usage`);
     }
     async stop() {
+        this.autoClaim.stop();
         const server = this.server;
         if (!server)
             return;

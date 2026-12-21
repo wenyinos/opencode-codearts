@@ -20,6 +20,7 @@ beforeEach(() => {
     CODEARTS_VISION_MODEL: "env-vision",
     CODEARTS_LOG_LEVEL: "debug",
     CODEARTS_TRANSPORT_ENCRYPT: "1",
+    CODEARTS_AUTO_CLAIM: "0",
   }
 })
 
@@ -37,6 +38,7 @@ describe("console settings", () => {
     expect(settings.visionModel).toBe("env-vision")
     expect(settings.logLevel).toBe("debug")
     expect(settings.transportEncrypt).toEqual({ enabled: true, source: "env" })
+    expect(settings.autoClaim).toBe(false)
     expect(transportEncryptState(env).source).toBe("env")
   })
 
@@ -51,6 +53,7 @@ describe("console settings", () => {
           anthropicModel: "glm-5.3",
           visionModel: "glm-5.2",
           logLevel: "error",
+          autoClaim: true,
         },
         env,
       ),
@@ -62,6 +65,7 @@ describe("console settings", () => {
     expect(settings.anthropicModel).toBe("glm-5.3")
     expect(settings.visionModel).toBe("glm-5.2")
     expect(settings.logLevel).toBe("error")
+    expect(settings.autoClaim).toBe(true)
     expect(settings.transportEncrypt).toEqual({ enabled: false, source: "console" })
     expect(fs.statSync(file).mode & 0o777).toBe(0o600)
   })
@@ -77,6 +81,7 @@ describe("console settings", () => {
         anthropicModel: "   ",
         visionModel: "codearts/glm-5.2",
         logLevel: "loud",
+        autoClaim: "yes",
       }),
     )
     const settings = loadSettings(env)
@@ -87,6 +92,7 @@ describe("console settings", () => {
     expect(settings.anthropicModel).toBeUndefined()
     expect(settings.visionModel).toBe("glm-5.2")
     expect(settings.logLevel).toBeUndefined()
+    expect(settings.autoClaim).toBeUndefined()
   })
 
   it("ignores a corrupted settings file", () => {

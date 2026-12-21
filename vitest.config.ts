@@ -12,6 +12,7 @@ export default defineConfig({
       CODEARTS_DISABLE_PROFILE: "1",
       CODEARTS_DISABLE_ACCOUNTS: "1",
       CODEARTS_DISABLE_SETTINGS: "1",
+      CODEARTS_DISABLE_AUTO_CLAIM: "1",
       HTTP_PROXY: "",
       HTTPS_PROXY: "",
       http_proxy: "",

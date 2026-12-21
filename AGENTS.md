@@ -14,7 +14,7 @@
 - **所有请求直连华为云**，不使用系统代理或第三方转发。
 - opencode 自己的后台 service 与本代理是两件事：可以独立停用 opencode daemon，同时保留本代理的 systemd 服务。
 
-当前版本：`1.3.1`。最近一次发布：`v1.3.1`。
+当前版本：`1.3.2`。最近一次发布：`v1.3.2`。
 
 ## 2. 技术栈与硬约束
 
@@ -44,6 +44,7 @@
 | `src/accounts.ts` | 多账号存储、迁移、CRUD（`accounts.json` 0600） |
 | `src/account-pool.ts` | 每账号并发槽位、选择、热备冷却与切换 |
 | `src/welfare.ts` | 福利中心每日签到、账号积分统计 |
+| `src/auto-claim.ts` | 启动时及每 5 小时自动刷新 OAuth 凭证并签到（含停用账号） |
 | `src/web-console.ts` | `/dashboard` 页面、控制台 API、CSRF/Host 校验 |
 | `src/settings.ts` | 控制台运行设置（settings.json 0600）与有效值合并 |
 | `src/config.ts` | 端点、端口、模型目录接口、默认参数、日志 |
@@ -62,7 +63,7 @@
 ```bash
 npm install
 npm run typecheck     # tsc --noEmit
-npm test              # Vitest，当前 145 项
+npm test              # Vitest，当前 151 项
 npm run build         # 更新 dist/
 npm run start:proxy   # 直接启动代理
 npm start             # 可选 supervisor
@@ -75,8 +76,8 @@ npm run print-provider
 - `npm run login` 仍可从命令行发起 OAuth，并写入账号池（旧 `web-auth.json` 兼容保存）。
 
 > 早期的可选每日签到（Cookie 导入 + systemd timer）已在 1.1.1 移除。现在的签到是
-> 网页控制台里的手动「一键签到」，只支持启用中的 OAuth 账号；不要再加回自动 Cookie
-> 签到脚本或 timer。
+> 网页控制台的「一键签到」和自动签到：覆盖所有 OAuth 账号（包括 `enabled: false`
+> 的账号），只有 OAuth 账号能签到；不要再加回自动 Cookie 签到脚本或 timer。
 
 ## 5. 凭据与运行环境
 
@@ -98,8 +99,10 @@ npm run print-provider
 - `CODEARTS_ACCOUNTS_FILE` 可覆盖账号文件路径（测试用）；`CODEARTS_DISABLE_ACCOUNTS=1`
   关闭账号池读取（测试用，显式文件路径时仍生效）。
 - 网页控制台的运行设置保存在 `~/.config/opencode/opencode-codearts/settings.json`
-  （0600），覆盖并发、队列、冷却、Anthropic/视觉模型、日志级别和传输加密；清除后回落到
-  环境变量。`CODEARTS_PROXY_PORT` 不支持热改，仍需环境变量 + 重启。
+  （0600），覆盖并发、队列、冷却、Anthropic/视觉模型、日志级别、传输加密和自动签到；
+  清除后回落到环境变量。`CODEARTS_PROXY_PORT` 不支持热改，仍需环境变量 + 重启。
+- 自动签到默认开启：代理启动 5 秒后和之后每 5 小时执行，先刷新所有 OAuth 账号凭证，
+  再读取签到状态，已签到的账号跳过；`CODEARTS_AUTO_CLAIM=0` 只作为环境变量兜底。
 
 常用环境变量：
 
@@ -112,6 +115,7 @@ npm run print-provider
 | `CODEARTS_ANTHROPIC_MODEL` | `glm-5.3-flash` | Anthropic 模型映射 |
 | `CODEARTS_VISION_MODEL` | `glm-5.3-flash` | 视觉回落模型 |
 | `CODEARTS_TRANSPORT_ENCRYPT` | — | `1` 开启 SM4-GCM 传输加密（默认明文，失败回退） |
+| `CODEARTS_AUTO_CLAIM` | `1` | 自动签到默认开关；`0` 关闭，网页设置优先 |
 | `CODEARTS_LOG_LEVEL` | `info` | `debug` 查看详细日志 |
 
 ## 6. 本地 API 表面
@@ -124,8 +128,10 @@ npm run print-provider
 - `GET /status`、`GET /health`：状态和存活检查。
 - `GET /dashboard`：多账号网页控制台（`GET /` 302 到此）；`/api/console/*` 提供账号、
   OAuth 登录、积分/签到、启停/并发上限等 API（修改类请求需 CSRF token）。
+  `POST /api/console/refresh` 一次性刷新所有 OAuth 凭证；`POST /api/console/claim`
+  一键签到所有 OAuth 账号（含 `enabled: false`）。
   `PATCH /api/console/settings` 修改运行设置；`applySettings()` 即时应用日志级别、
-  默认并发、队列/冷却，其余设置按请求读取。
+  默认并发、队列/冷却、自动签到开关，其余设置按请求读取。
 - 旧的 `GET /login`、`GET /logout` 已移除，登录统一走控制台（`npm run login` 仍可作为
   命令行 OAuth 入口）。
 
@@ -254,7 +260,7 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 ## 13. 测试与实测要求
 
-当前为 **145 项 Vitest 测试，19 个测试文件**。
+当前为 **151 项 Vitest 测试，20 个测试文件**。
 
 除单元测试外，涉及客户端兼容时至少做以下实测：
 
@@ -277,7 +283,11 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
   `PLUGIN_VERSION` 在进程启动时读取 `package.json`，不会热更新；只用 `npm run build`
   而不重启，页面仍会显示旧版本。
 - 重发同一版本只在用户明确要求时进行；不要擅自 force push 或移动 tag。
-- 当前 `v1.3.1`（重发）：README 折叠 AK/SK 配置、移除 opencode 插件挂载用法（插件方式
+- 当前 `v1.3.2`：网页控制台新增「刷新凭证」一次性刷新所有 OAuth 账号、自动签到（启动后及
+  每 5 小时，先刷新凭证并检测，已签到跳过；含停用 OAuth 账号）、可用模型实时列表与
+  `credit[].ratio_display` 计价倍率；README 增加 `loginctl enable-linger` 未登录开机自启
+  说明并删除静态模型表。测试 151 项 / 20 文件。
+- `v1.3.1`（重发）：README 折叠 AK/SK 配置、移除 opencode 插件挂载用法（插件方式
   已取消，旧入口仅兼容）；新增服务器端 SSH 端口转发说明；网页控制台新增「运行设置」
   （并发/队列/冷却/Anthropic/视觉/日志/传输加密，写入 `settings.json`）和底部仓库链接；
   发布规则补充「重启后校验 `/dashboard` 版本号」。测试 145 项 / 19 文件。
@@ -329,7 +339,7 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 ## 16. 完成定义（DoD）
 
-- 回归测试覆盖问题，145 项或更新后的全部测试通过。
+- 回归测试覆盖问题，151 项或更新后的全部测试通过。
 - 网页控制台 `/dashboard` 的版本号与 `package.json` 一致（重启服务后验证）。
 - typecheck/build 通过，`dist/` 同步。
 - 文档、测试计数、故障排查说明同步。

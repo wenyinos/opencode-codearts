@@ -60,6 +60,7 @@ export class WebConsole {
     csrf = randomBytes(16).toString("hex");
     flows = new Map();
     stateCache = new Map();
+    lastAutoClaim = null;
     constructor(options) {
         this.env = options.env;
         this.fetcher = options.fetcher;
@@ -68,6 +69,11 @@ export class WebConsole {
         this.upstreamBase = options.upstreamBase;
         this.accountPool = options.accountPool;
         this.onSettingsChange = options.onSettingsChange;
+    }
+    /** Record the latest automatic check-in result for the console. */
+    setAutoClaimReport(report) {
+        this.lastAutoClaim = report;
+        this.stateCache.clear();
     }
     /** Handle a console route; returns false when the path belongs elsewhere. */
     async handle(req, res, pathname) {
@@ -165,6 +171,11 @@ export class WebConsole {
             jsonResponse(res, 200, results);
             return;
         }
+        if (pathname === "/api/console/refresh" && req.method === "POST") {
+            const result = await this.refreshAll();
+            jsonResponse(res, 200, result);
+            return;
+        }
         if (pathname === "/api/console/settings" && req.method === "PATCH") {
             const body = await readJson(req);
             if (!body)
@@ -248,6 +259,17 @@ export class WebConsole {
                 }
                 else {
                     next.logLevel = value;
+                }
+            }
+            if (has("autoClaim")) {
+                const value = body.autoClaim;
+                if (value === null || value === "")
+                    delete next.autoClaim;
+                else if (typeof value !== "boolean") {
+                    return jsonResponse(res, 400, { error: "autoClaim 必须为布尔值或 null" });
+                }
+                else {
+                    next.autoClaim = value;
                 }
             }
             if (!saveSettings(next, this.env)) {
@@ -391,6 +413,9 @@ export class WebConsole {
                 log_level: settings.logLevel,
                 transport_encrypt: settings.transportEncrypt.enabled,
                 transport_encrypt_source: settings.transportEncrypt.source,
+                auto_claim: settings.autoClaim,
+                auto_claim_interval_hours: 5,
+                auto_claim_last: this.lastAutoClaim,
                 proxy_port: port,
                 settings_file: settingsFilePath(this.env),
             },
@@ -403,18 +428,20 @@ export class WebConsole {
         const candidates = [];
         if (accountId) {
             const record = records.accounts[accountId];
-            if (record && record.kind === "oauth" && record.enabled)
+            if (record && record.kind === "oauth" && record.oauth)
                 candidates.push(record);
         }
         else {
             for (const id of records.order) {
                 const record = records.accounts[id];
-                if (record && record.kind === "oauth" && record.enabled && !record.stale)
+                // The enabled switch only controls chat routing; check-in still covers
+                // every stored OAuth account, including disabled ones.
+                if (record && record.kind === "oauth" && record.oauth)
                     candidates.push(record);
             }
         }
         if (candidates.length === 0) {
-            return { ok: false, message: "没有启用中的 OAuth 账号可领取签到（AK/SK 账号不支持签到）", results: [] };
+            return { ok: false, message: "没有可签到的 OAuth 账号（AK/SK 账号不支持签到）", results: [] };
         }
         const results = [];
         for (const record of candidates) {
@@ -439,6 +466,26 @@ export class WebConsole {
         catch (err) {
             return { ok: false, error: err instanceof Error ? err.message : String(err) };
         }
+    }
+    /** Refresh every stored OAuth credential in one pass (top-right button). */
+    async refreshAll() {
+        const records = loadAccounts(this.env);
+        const results = [];
+        for (const id of records.order) {
+            const record = records.accounts[id];
+            if (!record || record.kind !== "oauth" || !record.oauth)
+                continue;
+            const outcome = await this.refresh(id);
+            if (outcome.ok === true)
+                results.push({ id, label: record.label, ok: true });
+            else
+                results.push({ id, label: record.label, ok: false, error: String(outcome.error ?? "刷新失败") });
+        }
+        const refreshed = results.filter((item) => item.ok).length;
+        const failed = results.length - refreshed;
+        // The button also refreshes the visible state (credits / check-in status).
+        this.stateCache.clear();
+        return { ok: failed === 0, refreshed, failed, results };
     }
     page() {
         return PAGE_TEMPLATE.replace("__CSRF__", this.csrf).replace("__VERSION__", PLUGIN_VERSION);
@@ -545,6 +592,11 @@ const PAGE_TEMPLATE = `<!doctype html>
       <span class="muted" id="set-transport-source"></span>
     </div>
     <div class="row" style="margin-top:12px">
+      <label class="switch"><input type="checkbox" id="set-auto-claim"><span class="slider"></span></label>
+      <span>自动签到（启动时及每 5 小时：先刷新凭证，检测未签到才领取）</span>
+      <span class="muted" id="set-auto-claim-state"></span>
+    </div>
+    <div class="row" style="margin-top:12px">
       <button id="settings-save">保存设置</button>
       <span class="muted" id="settings-state"></span>
     </div>
@@ -555,7 +607,7 @@ const PAGE_TEMPLATE = `<!doctype html>
     <div class="row" style="margin-bottom:12px">
       <h2 class="grow" style="margin:0">账号</h2>
       <button id="claim-all">一键签到</button>
-      <button class="secondary" id="refresh-state">刷新</button>
+      <button class="secondary" id="refresh-credentials" title="刷新所有已保存 OAuth 账号的临时凭证">刷新凭证</button>
     </div>
     <div style="overflow-x:auto">
       <table>
@@ -563,8 +615,23 @@ const PAGE_TEMPLATE = `<!doctype html>
         <tbody id="accounts"></tbody>
       </table>
     </div>
-    <div class="hint">环境变量（兜底）账号只读，始终作为最后一个候选；每个账号的并发上限默认 3，可按账号调整（1–16）。</div>
+    <div class="hint">环境变量（兜底）账号只读，始终作为最后一个候选；每个账号的并发上限默认 3，可按账号调整（1–16）。右上角“刷新凭证”会一次性刷新所有 OAuth 账号，并同步刷新积分与签到状态。</div>
     <div class="claim-result" id="claim-result"></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:12px">
+      <h2 class="grow" style="margin:0">可用模型</h2>
+      <button class="secondary" id="refresh-models">刷新模型</button>
+      <span class="muted" id="models-state"></span>
+    </div>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>模型 ID</th><th>名称</th><th>上下文</th><th>最大输出</th><th>计价倍率</th><th>能力</th></tr></thead>
+        <tbody id="models"></tbody>
+      </table>
+    </div>
+    <div class="hint">列表来自上游 <code>/v1/model/builtin</code>；实时请求失败时显示本地缓存目录。</div>
   </div>
 
   <div class="card">
@@ -632,6 +699,49 @@ function welfareText(w) {
   if (w.claimedToday) return "今日已领";
   return "不可用";
 }
+function creditText(m) {
+  const credits = Array.isArray(m.credit) ? m.credit : [];
+  const parts = [];
+  for (const c of credits) {
+    if (!c || typeof c !== "object") continue;
+    const ratio = String(c.ratio_display || c.ratio || "").trim();
+    if (!ratio) continue;
+    const slot = c.time_slot_id === "off_peak" ? "错峰 " : c.time_slot_id === "default" ? "默认 " : "";
+    parts.push(slot + ratio);
+  }
+  return parts.length ? parts.join(" / ") : "—";
+}
+function creditTitle(m) {
+  const credits = Array.isArray(m.credit) ? m.credit : [];
+  return credits.map(c => {
+    const slot = c.time_slot_id === "off_peak" ? "错峰 " : c.time_slot_id === "default" ? "默认 " : "";
+    return slot + "输入 " + (c.input_price ?? "?") + " / 缓存 " + (c.cache_price ?? "?") + " / 输出 " + (c.output_price ?? "?");
+  }).join("\\n");
+}
+async function loadModels(silent) {
+  if (!silent) $("models-state").textContent = "加载中…";
+  try {
+    const data = await api("/models");
+    const tbody = $("models");
+    tbody.innerHTML = "";
+    for (const m of data.data || []) {
+      const tr = document.createElement("tr");
+      tr.innerHTML =
+        '<td class="mono">' + esc(m.id) + '</td>' +
+        '<td>' + esc(m.name || m.id) + '</td>' +
+        '<td>' + Number(m.context_length || 0).toLocaleString("en-US") + '</td>' +
+        '<td>' + Number(m.max_output_tokens || 0).toLocaleString("en-US") + '</td>' +
+        '<td title="' + esc(creditTitle(m)) + '">' + esc(creditText(m)) + '</td>' +
+        '<td>' + (m.supports_images ? "文本 + 图片" : "文本") + '</td>';
+      tbody.appendChild(tr);
+    }
+    $("models-state").textContent = (data.live ? "实时" : "缓存") + " · " + (data.data || []).length + " 个模型 · " +
+      new Date().toLocaleTimeString("zh-CN", { hour12: false });
+  } catch (e) {
+    $("models-state").textContent = "加载失败：" + String(e);
+    throw e;
+  }
+}
 async function load() {
   const data = await api("/api/console/state");
   $("openai-base").innerHTML = esc(data.config.openai_base_url) + '<span class="copy" data-copy="' + esc(data.config.openai_base_url) + '">复制</span>';
@@ -645,6 +755,12 @@ async function load() {
   $("set-log-level").value = data.config.log_level;
   $("set-transport").checked = data.config.transport_encrypt;
   $("set-transport-source").textContent = data.config.transport_encrypt_source === "console" ? "控制台设置" : "环境变量";
+  $("set-auto-claim").checked = data.config.auto_claim;
+  const lastAuto = data.config.auto_claim_last;
+  $("set-auto-claim-state").textContent = lastAuto
+    ? "上次执行 " + new Date(lastAuto.ranAt).toLocaleString("zh-CN", { hour12: false }) +
+      "（成功 " + lastAuto.claimed + "，跳过 " + lastAuto.skipped + "，失败 " + lastAuto.failed + "）"
+    : "";
   const tbody = $("accounts");
   tbody.innerHTML = "";
   for (const a of data.accounts) {
@@ -664,7 +780,6 @@ async function load() {
       '<td>' + welfareText(a.welfare) + '</td>' +
       '<td style="white-space:nowrap">' +
         (disabled ? '' : '<button class="secondary" data-action="pin">' + (a.pinned ? "取消置顶" : "置顶") + '</button> ') +
-        (a.kind === "oauth" && !disabled ? '<button class="secondary" data-action="refresh">刷新</button> ' : '') +
         (disabled ? '' : '<button class="danger" data-action="delete">删除</button>') +
       '</td>';
     tr.dataset.id = a.id;
@@ -679,20 +794,46 @@ async function load() {
   tbody.querySelectorAll('[data-action="pin"]').forEach(el => el.addEventListener("click", async (ev) => {
     const tr = ev.target.closest("tr"); const current = ev.target.textContent === "取消置顶"; try { await api("/api/console/accounts/" + encodeURIComponent(tr.dataset.id), { method: "PATCH", body: JSON.stringify({ pinned: !current }) }); toast("已更新置顶"); load(); } catch (e) { toast(String(e)); }
   }));
-  tbody.querySelectorAll('[data-action="refresh"]').forEach(el => el.addEventListener("click", async (ev) => {
-    const tr = ev.target.closest("tr"); try { await api("/api/console/accounts/" + encodeURIComponent(tr.dataset.id) + "/refresh", { method: "POST" }); toast("凭证已刷新"); load(); } catch (e) { toast(String(e)); }
-  }));
   tbody.querySelectorAll('[data-action="delete"]').forEach(el => el.addEventListener("click", async (ev) => {
     const tr = ev.target.closest("tr"); if (!confirm("确定删除该账号？")) return; try { await api("/api/console/accounts/" + encodeURIComponent(tr.dataset.id), { method: "DELETE" }); toast("账号已删除"); load(); } catch (e) { toast(String(e)); }
   }));
   document.querySelectorAll(".copy").forEach(el => el.addEventListener("click", async () => { try { await navigator.clipboard.writeText(el.dataset.copy); toast("已复制"); } catch { toast("复制失败"); } }));
 }
-$("refresh-state").addEventListener("click", () => load().catch(e => toast(String(e))));
+$("refresh-credentials").addEventListener("click", async (ev) => {
+  const btn = ev.currentTarget;
+  btn.disabled = true;
+  try {
+    const result = await api("/api/console/refresh", { method: "POST" });
+    if (result.results.length === 0) {
+      toast("没有可刷新的 OAuth 账号");
+    } else {
+      const summary = "凭证刷新完成：成功 " + result.refreshed + " 个" + (result.failed ? "，失败 " + result.failed + " 个" : "");
+      const errors = result.results.filter(r => !r.ok).map(r => r.label + "：" + r.error).join("\\n");
+      toast(errors ? summary + "\\n" + errors : summary);
+    }
+    await load();
+  } catch (e) {
+    toast(String(e));
+  } finally {
+    btn.disabled = false;
+  }
+});
 $("set-transport").addEventListener("change", async (ev) => {
   const checked = ev.target.checked;
   try {
     await api("/api/console/settings", { method: "PATCH", body: JSON.stringify({ transportEncrypt: checked }) });
     toast(checked ? "传输加密已开启（新请求生效）" : "传输加密已关闭（新请求生效）");
+    load();
+  } catch (e) {
+    ev.target.checked = !checked;
+    toast(String(e));
+  }
+});
+$("set-auto-claim").addEventListener("change", async (ev) => {
+  const checked = ev.target.checked;
+  try {
+    await api("/api/console/settings", { method: "PATCH", body: JSON.stringify({ autoClaim: checked }) });
+    toast(checked ? "自动签到已开启" : "自动签到已关闭");
     load();
   } catch (e) {
     ev.target.checked = !checked;
@@ -709,6 +850,7 @@ $("settings-save").addEventListener("click", async () => {
       anthropicModel: $("set-anthropic").value.trim(),
       visionModel: $("set-vision").value.trim(),
       logLevel: $("set-log-level").value,
+      autoClaim: $("set-auto-claim").checked,
     })});
     $("settings-state").textContent = "已保存";
     toast("运行设置已保存");
@@ -748,7 +890,10 @@ $("claim-all").addEventListener("click", async () => {
     load();
   } catch (e) { toast(String(e)); }
 });
+$("refresh-models").addEventListener("click", () => loadModels().catch(e => toast(String(e))));
 load().catch(e => toast(String(e)));
+loadModels().catch(e => toast(String(e)));
+setInterval(() => loadModels(true).catch(() => {}), 5 * 60 * 1000);
 setInterval(() => load().catch(() => {}), 30000);
 </script>
 </body>

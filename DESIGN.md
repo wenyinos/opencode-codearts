@@ -70,6 +70,9 @@ profile **只读取不执行**，只匹配 `export KEY=value`、`KEY=value`、`s
 可选 `CODEARTS_CLI_SECURITY_TOKEN` 用于临时 STS 凭据；永久 AK/SK 不需要。
 
 网页控制台（`src/web-console.ts`）管理账号：
+- 页面顶部展示接入信息；「可用模型」表格实时调用 `/models`（上游 `/v1/model/builtin`），
+  显示模型 ID、名称、上下文、最大输出、计价倍率（`credit[].ratio_display`，悬停显示
+  输入/缓存/输出价格）和图片能力，页面停留时每 5 分钟自动刷新，失败时回退缓存目录。
 - OAuth：`startOAuthFlow()`（`CodeArts_Tui` + PKCE + DPoP）→ 本地回调 → STS
   `/v1/oauth2/tokens` → 保存 `accounts.json`，含 refresh token 与 DPoP 私钥，可自动续期。
 - AK/SK：表单录入，0600 落盘；只用于聊天/积分，不能签到。
@@ -78,6 +81,11 @@ profile **只读取不执行**，只匹配 `export KEY=value`、`KEY=value`、`s
 
 > 实测 TUI OAuth 返回临时 AK/SK/ST + refresh token；福利中心签到需要
 > `x-auth-token`（web/STS token）+ AK/SK 签名双要素，因此只有 OAuth 账号能签到。
+
+自动签到（`src/auto-claim.ts`）在代理启动 5 秒后和之后每 5 小时执行一次：逐个刷新所有
+OAuth 账号（包括 `enabled: false` 的账号）的临时凭证，再读取今日福利状态；`claimedToday`
+为 true 的账号直接跳过，不调用 `/v1/ops/claim`。开关保存为 `settings.json` 的 `autoClaim`，
+默认开启；`CODEARTS_AUTO_CLAIM=0` 只作为环境变量兜底。
 
 ## 四、请求签名
 
@@ -163,8 +171,9 @@ CLI 26.12.5 相对 26.11.33 未改协议头集合与端点（仅新增内部的 
 | `GET /api/console/state` | 账号、积分、过期时间、API Key、Base URL |
 | `POST /api/console/oauth/start` / `GET .../oauth/status` | 启动/轮询 OAuth 登录 |
 | `POST /api/console/accounts/aksk` / `PATCH/DELETE .../<id>` | 新增/启停/置顶/并发上限/删除 |
-| `POST /api/console/claim` | 一键签到所有启用 OAuth 账号 |
-| `PATCH /api/console/settings` | 运行设置：默认并发/队列/冷却/模型/日志/传输加密 |
+| `POST /api/console/refresh` | 一次性刷新所有 OAuth 账号凭证，并清空积分/签到状态缓存 |
+| `POST /api/console/claim` | 一键签到所有 OAuth 账号（包括已停用账号） |
+| `PATCH /api/console/settings` | 运行设置：默认并发/队列/冷却/模型/日志/传输加密/自动签到 |
 | `GET /status` | `{ configured, ak, source, source_file, missing, base_url, anthropic_base_url, models, accounts }` |
 | `GET /health` | `{ ok: true }` |
 
@@ -211,6 +220,7 @@ CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041
 - 默认每账号并发、排队上限、排队冷却：保存后由 `CodeArtsProxy.applySettings()`
   即时应用到 `AccountPool` / `ConcurrencyGate`；账号自身的 `maxConcurrent` 仍优先。
 - Anthropic 模型、视觉回落模型、传输加密：按请求读取，新请求立即生效。
+- 自动签到开关：`applySettings()` 立即启动/停止进程内的 `AutoClaimScheduler`。
 - 日志级别：`setLogLevelOverride()` 立即生效。
 - 端口：只读展示，仍需 `CODEARTS_PROXY_PORT` + 重启。
 - 传输加密只作用于 OpenAI `/v2/chat/completions`；Anthropic 兼容路径仍为签名明文。
@@ -329,6 +339,7 @@ src/
 ├── accounts.ts           多账号存储/迁移/CRUD（accounts.json 0600）
 ├── account-pool.ts       每账号并发槽位、选择、热备冷却/切换
 ├── welfare.ts            福利中心每日签到 + 账号积分统计
+├── auto-claim.ts         启动/每 5 小时自动刷新凭证并签到（含停用账号）
 ├── web-console.ts        /dashboard 页面、控制台 API、CSRF/Host 校验
 ├── settings.ts           控制台运行设置（settings.json 0600）与有效值合并
 ├── oauth.ts              TUI OAuth（CodeArts_Tui + PKCE + DPoP）
@@ -348,7 +359,7 @@ src/
 ├── proxy-cli.ts          独立运行代理（npm run start:proxy）
 ├── daemon.ts             supervisor（npm start）
 ├── print-provider.ts     输出 opencode provider 配置
-└── *.test.ts             vitest（145 项）
+└── *.test.ts             vitest（151 项）
 scripts/
 ├── opencode-codearts.service
 ├── com.opencode-codearts.proxy.plist
@@ -387,7 +398,7 @@ scripts/
 
 ## 十二、测试
 
-`npm test`（vitest，145 项）：
+`npm test`（vitest，151 项）：
 
 - 签名：SHA-256/HMAC 已知向量、canonical request 布局、固定时间戳的确定性、security token。
 - 凭据：env 组合、掩码、zsh/bash/fish/sh 的 profile 顺序与 `set -gx` 解析。

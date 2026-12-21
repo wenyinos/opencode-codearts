@@ -9,6 +9,8 @@ export interface ConsoleSettings {
     anthropicModel?: string;
     visionModel?: string;
     logLevel?: LogLevel;
+    /** Automatically refresh credentials and claim daily welfare on startup / every 5h. */
+    autoClaim?: boolean;
 }
 export declare const LOG_LEVELS: readonly LogLevel[];
 export declare const MAX_SETTING_CONCURRENCY = 16;
@@ -34,6 +36,7 @@ export interface EffectiveSettings {
     anthropicModel: string;
     visionModel: string;
     logLevel: LogLevel;
+    autoClaim: boolean;
 }
 /** Settings merged over the environment; used by the console and the proxy. */
 export declare function effectiveSettings(env?: NodeJS.ProcessEnv): EffectiveSettings;

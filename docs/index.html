@@ -98,7 +98,7 @@
 
 <header><div class="inner">
   <div class="chips">
-    <span class="chip hot">v1.3.1</span>
+    <span class="chip hot">v1.3.2</span>
     <span class="chip">TypeScript</span>
     <span class="chip">Node 20+</span>
     <span class="chip">OpenAI + Anthropic</span>
@@ -111,7 +111,7 @@
     同时提供 <b>OpenAI</b> 与 <b>Anthropic</b> 两套兼容接口。</p>
   <div class="cta">
     <a class="btn primary" href="https://github.com/wenyinos/opencode-codearts">GitHub 仓库 · wenyinos/opencode-codearts</a>
-    <a class="btn" href="https://github.com/wenyinos/opencode-codearts/releases/tag/v1.3.1">v1.3.1 Release</a>
+    <a class="btn" href="https://github.com/wenyinos/opencode-codearts/releases/tag/v1.3.2">v1.3.2 Release</a>
     <a class="btn" href="http://127.0.0.1:17228/dashboard"><code>http://127.0.0.1:17228/dashboard</code></a>
   </div>
 </div></header>
@@ -120,11 +120,11 @@
   <div class="sec-head"><span class="sec-num">01</span><h2>核心功能</h2><span class="rule"></span></div>
   <div class="grid">
     <div class="card"><h3>双协议本地代理</h3><p>OpenAI <code>/v2/chat/completions</code> 支持流式与非流式透传；Anthropic <code>/anthropic/v1/messages</code> 支持 thinking、tool use、图片与 SSE 转换。</p><code>127.0.0.1:17228</code></div>
-    <div class="card g"><h3>多账号网页控制台</h3><p>OAuth 登录与 AK/SK 录入；每个账号独立启停、置顶、并发上限 1–16；页面显示剩余积分、过期时间与今日签到。</p><code>/dashboard</code></div>
+    <div class="card g"><h3>多账号网页控制台</h3><p>OAuth 登录与 AK/SK 录入；每个账号独立启停、置顶、并发上限 1–16；页面显示剩余积分、过期时间与今日签到，并提供可用模型实时列表、上下文/输出上限和计价倍率。</p><code>/dashboard</code></div>
     <div class="card a"><h3>热备与并发分流</h3><p>每账号默认 3 并发，满额自动分流到下一个账号；401/403、签名失败、模型无权或会话配额耗尽时冷却换号重试。</p><code>AccountPool</code></div>
-    <div class="card"><h3>一键签到</h3><p>串行领取所有启用中 OAuth 账号的福利中心每日积分，逐号显示成功 / 今日已领 / 失败原因；AK/SK 账号不可签到。</p><code>/v1/ops/delivery → /v1/ops/claim</code></div>
+    <div class="card"><h3>一键 / 自动签到</h3><p>一键签到覆盖所有 OAuth 账号（包括停用账号）；自动签到在启动后及每 5 小时刷新凭证，检测未签到才领取，默认开启且可关闭。AK/SK 账号不可签到。</p><code>/v1/ops/delivery → /v1/ops/claim</code></div>
     <div class="card g"><h3>可选 SM4-GCM 传输加密</h3><p>P-256 密钥交换、请求体密文重签、SSE 逐帧解密；协商或加密失败自动回退签名明文。</p><code>settings.json / 网页开关</code></div>
-    <div class="card a"><h3>运行设置可热改</h3><p>并发、队列、冷却、Anthropic/视觉模型、日志级别与加密开关都在控制台修改，写入 settings.json，新请求即时生效。</p><code>PATCH /api/console/settings</code></div>
+    <div class="card a"><h3>运行设置可热改</h3><p>并发、队列、冷却、Anthropic/视觉模型、日志级别、传输加密与自动签到开关都在控制台修改，写入 settings.json，新请求即时生效。</p><code>PATCH /api/console/settings</code></div>
   </div>
 </div></section>
 
@@ -207,12 +207,12 @@ ssh -N -L 27228:127.0.0.1:17228 user@server</pre></div>
   ServerAliveInterval 30
   ServerAliveCountMax 3</pre></div>
   </div>
-  <p class="note">远程 OAuth 回调使用服务器侧的随机端口，无法复用隧道：远程控制台里“登录新账号”通常无法完成回调。远程聊天与查积分用 AK/SK 或环境变量兜底；需要 OAuth 与签到请在服务器本机完成登录。详见仓库 README「服务器端使用（SSH 端口转发）」。</p>
+  <p class="note">远程 OAuth 回调使用服务器侧的随机端口，无法复用隧道：远程控制台里“登录新账号”通常无法完成回调。远程聊天与查积分用 AK/SK 或环境变量兜底；需要 OAuth 与签到请在服务器本机完成登录。云服务器如需未登录也随开机运行（自动签到同步执行），执行 <code>sudo loginctl enable-linger "$USER"</code>。详见仓库 README「服务器端使用（SSH 端口转发）」。</p>
 </div></section>
 
 <div class="inner"><div class="footer">
-  <div>wenyinos/opencode-codearts · MIT · 145 tests / 19 files</div>
-  <div><a href="https://github.com/wenyinos/opencode-codearts">GitHub</a> · <a href="https://github.com/wenyinos/opencode-codearts/releases/tag/v1.3.1">v1.3.1</a></div>
+  <div>wenyinos/opencode-codearts · MIT · 151 tests / 20 files</div>
+  <div><a href="https://github.com/wenyinos/opencode-codearts">GitHub</a> · <a href="https://github.com/wenyinos/opencode-codearts/releases/tag/v1.3.2">v1.3.2</a></div>
 </div></div>
 </div>
 </body>

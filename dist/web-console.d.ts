@@ -1,5 +1,6 @@
 import http from "node:http";
 import type { AccountPool } from "./account-pool.js";
+import type { AutoClaimReport } from "./auto-claim.js";
 export interface WebConsoleOptions {
     env: NodeJS.ProcessEnv;
     fetcher: typeof fetch;
@@ -21,7 +22,10 @@ export declare class WebConsole {
     private readonly csrf;
     private readonly flows;
     private readonly stateCache;
+    private lastAutoClaim;
     constructor(options: WebConsoleOptions);
+    /** Record the latest automatic check-in result for the console. */
+    setAutoClaimReport(report: AutoClaimReport): void;
     /** Handle a console route; returns false when the path belongs elsewhere. */
     handle(req: http.IncomingMessage, res: http.ServerResponse, pathname: string): Promise<boolean>;
     private hostAllowed;
@@ -33,5 +37,7 @@ export declare class WebConsole {
     private state;
     private claim;
     private refresh;
+    /** Refresh every stored OAuth credential in one pass (top-right button). */
+    private refreshAll;
     private page;
 }

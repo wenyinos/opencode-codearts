@@ -56,6 +56,7 @@ import {
 } from "./credentials.js"
 import { ENV_ACCOUNT_ID, migrateLegacyWebAuth } from "./accounts.js"
 import { AccountPool } from "./account-pool.js"
+import { AutoClaimScheduler } from "./auto-claim.js"
 import { ConcurrencyGate } from "./gate.js"
 import { directFetch, installDirectNetworkPolicy, type Fetcher } from "./http.js"
 import {
@@ -373,6 +374,7 @@ export class CodeArtsProxy {
   private readonly env: NodeJS.ProcessEnv
   private readonly gate: ConcurrencyGate
   private readonly accountPool: AccountPool
+  private readonly autoClaim: AutoClaimScheduler
   private readonly webConsole: WebConsole
   private readonly optionMaxConcurrency?: number
   private readonly optionMaxQueue?: number
@@ -410,6 +412,15 @@ export class CodeArtsProxy {
       accountPool: this.accountPool,
       onSettingsChange: () => this.applySettings(),
     })
+    this.autoClaim = new AutoClaimScheduler({
+      env: this.env,
+      fetcher: this.fetcher,
+      enabled: () =>
+        this.env.CODEARTS_DISABLE_AUTO_CLAIM !== "1" && effectiveSettings(this.env).autoClaim,
+      onReport: (report) => {
+        this.webConsole.setAutoClaimReport(report)
+      },
+    })
   }
 
   /**
@@ -429,6 +440,7 @@ export class CodeArtsProxy {
       this.optionCooldownMs ?? settings.queueCooldownSec * 1000,
     )
     this.gate.setLimit(this.accountPool.totalCapacity())
+    this.autoClaim.setEnabled(settings.autoClaim)
   }
 
   async start(): Promise<void> {
@@ -478,6 +490,7 @@ export class CodeArtsProxy {
   }
 
   async stop(): Promise<void> {
+    this.autoClaim.stop()
     const server = this.server
     if (!server) return
     this.server = null

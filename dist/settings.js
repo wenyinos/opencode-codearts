@@ -67,6 +67,8 @@ function parseSettings(raw) {
     if (typeof root.logLevel === "string" && LOG_LEVELS.includes(root.logLevel)) {
         settings.logLevel = root.logLevel;
     }
+    if (typeof root.autoClaim === "boolean")
+        settings.autoClaim = root.autoClaim;
     return settings;
 }
 export function loadSettings(env = process.env) {
@@ -123,6 +125,11 @@ function envLogLevel(env) {
     const raw = (env.CODEARTS_LOG_LEVEL ?? process.env.CODEARTS_LOG_LEVEL ?? "info").toLowerCase();
     return LOG_LEVELS.includes(raw) ? raw : "info";
 }
+/** Default is on; CODEARTS_AUTO_CLAIM=0/false/off/no disables the fallback. */
+function envAutoClaim(env) {
+    const raw = (env.CODEARTS_AUTO_CLAIM ?? process.env.CODEARTS_AUTO_CLAIM ?? "1").trim().toLowerCase();
+    return raw !== "0" && raw !== "false" && raw !== "off" && raw !== "no";
+}
 /** Settings merged over the environment; used by the console and the proxy. */
 export function effectiveSettings(env = process.env) {
     const settings = loadSettings(env);
@@ -146,5 +153,6 @@ export function effectiveSettings(env = process.env) {
         anthropicModel: anthropic || DEFAULT_ANTHROPIC_MODEL,
         visionModel: vision || DEFAULT_VISION_MODEL,
         logLevel: settings.logLevel ?? envLogLevel(env),
+        autoClaim: settings.autoClaim ?? envAutoClaim(env),
     };
 }

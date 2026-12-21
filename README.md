@@ -2,20 +2,23 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 ![no magpie](https://img.shields.io/badge/magpie-not%20required-lightgrey)
-![tests](https://img.shields.io/badge/tests-145%20passing-success)
+![tests](https://img.shields.io/badge/tests-151%20passing-success)
 
 把[华为云码道 CodeArts（代码智能体）](https://www.huaweicloud.com/product/codearts.html)
 的模型接入 opencode / Claude Code：
 
 - **多账号 + 网页控制台**：打开 `http://127.0.0.1:17228/dashboard`，可添加多个 OAuth
   账号和 AK/SK 账号；每个账号独立启停、置顶、设置并发上限，并显示剩余积分、过期时间、
-  今日签到状态。环境变量 / shell profile 作为只读兜底账号。
+  今日签到状态。右上角「刷新凭证」一次刷新所有 OAuth 账号的临时凭证，并同步刷新积分与
+  签到状态。环境变量 / shell profile 作为只读兜底账号。
 - **热备切换**：某个账号返回 401/403、签名失败或会话配额耗尽时，自动切换到下一个启用
   账号重试；OAuth 账号到期前自动刷新，刷新永久失败才标记为需重新登录。
 - **控制台运行设置**：默认并发、排队上限、冷却、Anthropic/视觉模型、日志级别、传输加密
   开关都能在网页里改，保存到 `settings.json` 并对新请求生效；端口需改环境变量并重启。
-- **一键签到**：控制台上的按钮会遍历所有启用的 OAuth 账号，串行领取福利中心每日签到，
-  逐号显示「成功 +积分 / 今日已领 / 失败原因」。
+- **一键签到**：控制台上的按钮会遍历所有 OAuth 账号（包括已停用的账号），串行领取福利中心
+  每日签到，逐号显示「成功 +积分 / 今日已领 / 失败原因」。
+- **自动签到**：默认开启；代理启动时以及之后每 5 小时，先刷新所有 OAuth 账号凭证，再检查
+  今日签到状态，只有未签到的账号才会调用领取接口。可在网页「运行设置」里关闭。
 - **本地代理**：默认 `127.0.0.1:17228`，同时提供 OpenAI 与 Anthropic 两套接口。
 - **直连**：不读取系统代理；进程里存在 `HTTP(S)_PROXY` 时固定 `NO_PROXY=*`。
 - **凭据处理**：AK/SK 不落盘到环境变量；控制台账号保存在 `accounts.json`（0600），
@@ -184,6 +187,18 @@ systemctl --user status opencode-codearts
 curl http://127.0.0.1:17228/status
 ```
 
+> **云服务器/无登录开机自启**：Linux 的 systemd `--user` 服务默认只在用户登录后启动。
+> 如果希望服务器**未登录也随开机运行**（自动签到也会随服务执行），需要为服务用户开启
+> lingering：
+>
+> ```bash
+> sudo loginctl enable-linger "$USER"
+> loginctl show-user "$USER" -p Linger   # 应输出 Linger=yes
+> ```
+>
+> 开启后无需保持 SSH 登录，系统启动后 systemd 会自动拉起该用户的服务；关闭用
+> `sudo loginctl disable-linger "$USER"`。
+
 如需恢复 opencode 自己的后台 service：
 
 ```bash
@@ -212,23 +227,11 @@ claude
 
 ## 模型与上下文
 
-| 模型 | 显示名 | context | output | 图片输入 |
-| --- | --- | ---: | ---: | :---: |
-| `GLM-5.2` | GLM-5.2 | 202,752 | 65,536 | |
-| `openpangu-2.1-pro` | OpenPangu-2.1-Pro | 524,288 | 65,535 | |
-| `glm-5.3` | GLM-5.3 | 1,048,576 | 65,536 | |
-| `glm-5.3-flash` | GLM-5.3-Flash | 1,048,576 | 65,536 | ✓ |
-| `glm-5.2-sft-harmony` | GLM-5.2-ArkTS-SPARK | 202,752 | 65,535 | |
-| `deepseek-v4.1-flash-1017` | DeepSeek-V4.1-Flash-1017 | 1,048,576 | 65,536 | ✓ |
-| `kimi-k3` | Kimi-K3 | 1,048,576 | 65,536 | ✓ |
-| `kimi-k3.1-pro` | Kimi-K3.1-Pro | 1,048,576 | 65,536 | ✓ |
-| `speed` | 智速模式 | 1,048,576 | 65,536 | |
-
 ### 实际模型详情（2026-12-13 实测）
 
-上表的 `context` / `output` 是产品目录口径，不等于上游硬限制。下表用 AK/SK 直连
-`/api/v2/chat/completions`（绕过代理的 `max_tokens` 截断）实测真实输入上限，并用
-HuggingFace / ModelScope 的官方 `config.json` 与 safetensors 统计核对参数：
+`/models` 和网页控制台显示的 `context` / `output` 是产品目录口径，不等于上游硬限制。
+下表用 AK/SK 直连 `/api/v2/chat/completions`（绕过代理的 `max_tokens` 截断）实测真实
+输入上限，并用 HuggingFace / ModelScope 的官方 `config.json` 与 safetensors 统计核对参数：
 
 | 请求 id | 上游响应 `model` | 公开仓库 | 总参数 | 权重格式 | 实测输入上限 | 输出 |
 | --- | --- | --- | ---: | --- | ---: | ---: |
@@ -287,18 +290,24 @@ HuggingFace / ModelScope 的官方 `config.json` 与 safetensors 统计核对参
 
 - **接入信息**：OpenAI Base URL、Anthropic Base URL、API Key。API Key 是本地占位值
   `opencode-oauth-dummy-key`，代理不校验；不要把 17228 暴露到公网。
+- **可用模型**：实时读取上游 `/v1/model/builtin`，展示模型 ID、名称、上下文长度、
+  最大输出、计价倍率（悬停查看输入/缓存/输出价格）和是否支持图片；可手动刷新，页面
+  停留时每 5 分钟自动更新，实时失败时显示本地缓存目录。
 - **账号**：OAuth / AK/SK / 环境变量（只读兜底）三类；每个账号有独立的启用开关、置顶、
   并发上限（1–16，默认 3）、剩余积分（总/基础/赠送/按需）、过期时间、今日签到状态。
 - **添加 OAuth**：点「登录新账号」打开华为云授权页（PKCE + DPoP），回调完成后自动保存；
   同一用户重复登录会更新原账号，不同用户会新增账号。
 - **添加 AK/SK**：表单支持备注与可选 Security Token；SK 永不回显。
-- **一键签到**：遍历所有启用中的 OAuth 账号串行领取，逐号显示成功/今日已领/失败原因。
+- **一键签到**：遍历所有 OAuth 账号（包括已停用的账号）串行领取，逐号显示成功/今日已领/失败原因。
   AK/SK 账号不能签到（福利接口需要 web token + AK/SK 签名双要素）。
+- **自动签到**：默认开启。代理启动时和之后每 5 小时自动执行：先刷新所有 OAuth 账号凭证，
+  再读取今日签到状态；已签到的账号直接跳过，不调用领取接口。开关在「运行设置」中。
 - **热备与分流**：某个账号 401/403、签名失败或会话配额耗尽时自动切换下一个启用账号；
   单账号超过并发上限时自动分流到其他账号，所有账号都满才排队/429。
 - **运行设置**：默认每账号并发、排队上限、排队冷却、Anthropic 模型、视觉回落模型、
-  日志级别、传输加密（SM4-GCM）开关都在控制台里改；保存到 `settings.json`（0600）并对
-  新请求即时生效。端口是只读的，仍用 `CODEARTS_PROXY_PORT` + 重启修改。
+  日志级别、传输加密（SM4-GCM）开关、自动签到开关都在控制台里改；保存到
+  `settings.json`（0600）并对新请求即时生效。端口是只读的，仍用
+  `CODEARTS_PROXY_PORT` + 重启修改。
 - **即时生效**：账号开关、置顶、并发上限写入 `accounts.json`（0600），改完立即影响
   新请求，不需要重启代理。
 
@@ -320,6 +329,9 @@ HuggingFace / ModelScope 的官方 `config.json` 与 safetensors 统计核对参
   # 或安装 systemd user 服务
   bash scripts/install-autostart.sh
   ```
+- 云服务器如果需要**未登录也随开机运行**（包括自动签到），执行
+  `sudo loginctl enable-linger "$USER"`；否则 systemd user 服务只在 SSH 登录后启动。
+  验证：`loginctl show-user "$USER" -p Linger` 输出 `Linger=yes`。
 - 保持默认监听 `127.0.0.1:17228`，不要改成 `0.0.0.0` 或公网地址。
 - 凭据：在服务器上设置 `CODEARTS_CLI_AK/SK`（`~/.zshrc` 或 systemd 环境），或通过隧道打开
   控制台录入 AK/SK。环境变量不落盘。
@@ -417,7 +429,9 @@ systemctl --user enable --now codearts-tunnel.service
 | `POST /api/console/oauth/start` / `GET .../oauth/status` | 启动/轮询 OAuth 登录 |
 | `POST /api/console/accounts/aksk` | 新增 AK/SK 账号 |
 | `PATCH/DELETE /api/console/accounts/<id>` | 启停/置顶/并发上限/删除 |
-| `POST /api/console/claim` | 一键签到所有启用 OAuth 账号 |
+| `POST /api/console/refresh` | 一次性刷新所有 OAuth 账号凭证，并清空积分/签到状态缓存 |
+| `POST /api/console/claim` | 一键签到所有 OAuth 账号（包括已停用账号） |
+| `PATCH /api/console/settings` | 运行设置：并发/队列/冷却/模型/日志/传输加密/自动签到 |
 | `GET /status` | `{ configured, ak, source, accounts, ... }`，不泄露 SK |
 | `GET /health` | 存活检查 |
 
@@ -516,6 +530,7 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 | `CODEARTS_ANTHROPIC_MODEL` | `glm-5.3-flash` | Claude 模型名映射到的 CodeArts 模型 |
 | `CODEARTS_VISION_MODEL` | `glm-5.3-flash` | 文本模型遇图时的视觉回落模型 |
 | `CODEARTS_TRANSPORT_ENCRYPT` | — | `1` 开启 SM4-GCM 传输加密（默认明文，失败自动回退） |
+| `CODEARTS_AUTO_CLAIM` | `1` | 自动签到默认开关；`0` 关闭，网页控制台设置优先 |
 | `CODEARTS_LOG_LEVEL` | `info` | `debug` 看详细日志 |
 
 > 网页控制台「运行设置」会覆盖 `MAX_CONCURRENCY`、`MAX_QUEUE`、`QUEUE_COOLDOWN_SEC`、
@@ -558,6 +573,12 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 
 ## 版本记录
 
+- **1.3.2**：网页控制台新增「刷新凭证」一次性刷新所有 OAuth 账号并同步刷新积分/签到状态，
+  移除账号行内刷新按钮；新增自动签到（启动后及每 5 小时，先刷新凭证、检测未签到才领取，
+  默认开启，可在运行设置关闭，已停用 OAuth 账号也参与）；新增「可用模型」实时列表，
+  展示上下文、最大输出、`credit[].ratio_display` 计价倍率和图片能力，页面停留时每 5 分钟
+  自动刷新；README 增加服务器 `loginctl enable-linger` 未登录开机自启说明，并删除静态模型表。
+  测试 151 项 / 20 文件。
 - **1.3.1（重发）**：README 折叠 AK/SK 环境变量与 shell profile 配置；移除 opencode 插件
   挂载用法（插件方式已取消，代码入口仅保留兼容）；增加服务器端 SSH 端口转发部署说明；
   网页控制台新增「运行设置」（并发/队列/冷却/Anthropic/视觉/日志/传输加密，写入
@@ -611,6 +632,12 @@ Anthropic (`/anthropic/v1/messages`) APIs on `127.0.0.1:17228` (override with
 and pins `NO_PROXY=*` when a proxy environment is present.
 
 `GET /usage` now includes `remaining` and `display_remaining` for each credit bucket.
+1.3.2 adds a top-right refresh-all OAuth credential button, automatic daily check-in
+(startup + every five hours, refresh credentials first and skip accounts already claimed;
+disabled OAuth accounts are included and the switch lives in the runtime settings), and a
+live “available models” table with context/output, `credit[].ratio_display` pricing
+multipliers and a five-minute auto-refresh. The README also documents `loginctl
+enable-linger` for boot-time startup without login.
 1.3.1 adds a server-deployment section covering SSH local port forwarding and the remote
 OAuth callback caveat; the console gains a runtime-settings card (concurrency, queue,
 cooldown, models, log level, SM4-GCM transport encryption) persisted in `settings.json`,

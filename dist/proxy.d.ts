@@ -33,6 +33,7 @@ export declare class CodeArtsProxy {
     private readonly env;
     private readonly gate;
     private readonly accountPool;
+    private readonly autoClaim;
     private readonly webConsole;
     private readonly optionMaxConcurrency?;
     private readonly optionMaxQueue?;
