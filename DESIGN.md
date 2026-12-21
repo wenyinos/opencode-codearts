@@ -70,7 +70,8 @@ profile **只读取不执行**，只匹配 `export KEY=value`、`KEY=value`、`s
 可选 `CODEARTS_CLI_SECURITY_TOKEN` 用于临时 STS 凭据；永久 AK/SK 不需要。
 
 网页控制台（`src/web-console.ts`）管理账号：
-- 页面顶部展示接入信息；「可用模型」表格实时调用 `/models`（上游 `/v1/model/builtin`），
+- 页面顶部展示接入信息，右上角提供亮色/暗色模式切换（默认跟随系统，选择保存在 localStorage）；
+  「可用模型」表格实时调用 `/models`（上游 `/v1/model/builtin`），
   显示模型 ID、名称、上下文、最大输出、计价倍率（`credit[].ratio_display`，悬停显示
   输入/缓存/输出价格）和图片能力，页面停留时每 5 分钟自动刷新，失败时回退缓存目录。
 - OAuth：`startOAuthFlow()`（`CodeArts_Tui` + PKCE + DPoP）→ 本地回调 → STS

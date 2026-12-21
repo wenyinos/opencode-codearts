@@ -120,7 +120,7 @@
   <div class="sec-head"><span class="sec-num">01</span><h2>核心功能</h2><span class="rule"></span></div>
   <div class="grid">
     <div class="card"><h3>双协议本地代理</h3><p>OpenAI <code>/v2/chat/completions</code> 支持流式与非流式透传；Anthropic <code>/anthropic/v1/messages</code> 支持 thinking、tool use、图片与 SSE 转换。</p><code>127.0.0.1:17228</code></div>
-    <div class="card g"><h3>多账号网页控制台</h3><p>OAuth 登录与 AK/SK 录入；每个账号独立启停、置顶、并发上限 1–16；页面显示剩余积分、过期时间与今日签到，并提供可用模型实时列表、上下文/输出上限和计价倍率。</p><code>/dashboard</code></div>
+    <div class="card g"><h3>多账号网页控制台</h3><p>OAuth 登录与 AK/SK 录入；每个账号独立启停、置顶、并发上限 1–16；页面显示剩余积分、过期时间与今日签到，并提供可用模型实时列表、上下文/输出上限、计价倍率和亮色/暗色模式切换。</p><code>/dashboard</code></div>
     <div class="card a"><h3>热备与并发分流</h3><p>每账号默认 3 并发，满额自动分流到下一个账号；401/403、签名失败、模型无权或会话配额耗尽时冷却换号重试。</p><code>AccountPool</code></div>
     <div class="card"><h3>一键 / 自动签到</h3><p>一键签到覆盖所有 OAuth 账号（包括停用账号）；自动签到在启动后及每 5 小时刷新凭证，检测未签到才领取，默认开启且可关闭。AK/SK 账号不可签到。</p><code>/v1/ops/delivery → /v1/ops/claim</code></div>
     <div class="card g"><h3>可选 SM4-GCM 传输加密</h3><p>P-256 密钥交换、请求体密文重签、SSE 逐帧解密；协商或加密失败自动回退签名明文。</p><code>settings.json / 网页开关</code></div>

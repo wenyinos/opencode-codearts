@@ -290,6 +290,7 @@ claude
 
 - **接入信息**：OpenAI Base URL、Anthropic Base URL、API Key。API Key 是本地占位值
   `opencode-oauth-dummy-key`，代理不校验；不要把 17228 暴露到公网。
+- **亮色/暗色模式**：右上角切换按钮，默认跟随系统，选择会保存在浏览器本地。
 - **可用模型**：实时读取上游 `/v1/model/builtin`，展示模型 ID、名称、上下文长度、
   最大输出、计价倍率（悬停查看输入/缓存/输出价格）和是否支持图片；可手动刷新，页面
   停留时每 5 分钟自动更新，实时失败时显示本地缓存目录。
@@ -579,7 +580,7 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
   展示上下文、最大输出、`credit[].ratio_display` 计价倍率和图片能力，页面停留时每 5 分钟
   自动刷新；README 增加服务器 `loginctl enable-linger` 未登录开机自启说明，并删除静态模型表。
   重发修正网页控制台账号积分显示为「—」的问题（模型计价辅助函数与账号积分函数重名）。
-  测试 151 项 / 20 文件。
+  网页控制台右上角新增亮色/暗色模式切换，默认跟随系统并记忆选择。测试 151 项 / 20 文件。
 - **1.3.1（重发）**：README 折叠 AK/SK 环境变量与 shell profile 配置；移除 opencode 插件
   挂载用法（插件方式已取消，代码入口仅保留兼容）；增加服务器端 SSH 端口转发部署说明；
   网页控制台新增「运行设置」（并发/队列/冷却/Anthropic/视觉/日志/传输加密，写入
@@ -639,7 +640,8 @@ disabled OAuth accounts are included and the switch lives in the runtime setting
 live “available models” table with context/output, `credit[].ratio_display` pricing
 multipliers and a five-minute auto-refresh. The README also documents `loginctl
 enable-linger` for boot-time startup without login. The 1.3.2 reissue fixes the console
-account-credit display caused by a duplicate `creditText` helper.
+account-credit display caused by a duplicate `creditText` helper and adds a persistent
+light/dark theme toggle in the dashboard header.
 1.3.1 adds a server-deployment section covering SSH local port forwarding and the remote
 OAuth callback caveat; the console gains a runtime-settings card (concurrency, queue,
 cooldown, models, log level, SM4-GCM transport encryption) persisted in `settings.json`,

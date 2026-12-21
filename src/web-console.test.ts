@@ -79,6 +79,8 @@ describe("web console", () => {
     expect(html.match(/function creditText\(/g) ?? []).toHaveLength(1)
     expect(html).toContain("function modelCreditText(m)")
     expect(html).toContain("自动签到")
+    expect(html).toContain("theme-toggle")
+    expect(html).toContain("data-theme")
     expect(html).not.toContain('data-action="refresh"')
     const state = (await (await fetch(`${base}/api/console/state`)).json()) as {
       config: {

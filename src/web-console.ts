@@ -582,13 +582,16 @@ const PAGE_TEMPLATE = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CodeArts 控制台</title>
 <style>
-  :root { color-scheme: light dark; --bg:#f5f6f8; --card:#fff; --text:#1d2129; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; --ok:#16a34a; --warn:#d97706; --bad:#dc2626; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#111827; --card:#1f2937; --text:#f3f4f6; --muted:#9ca3af; --line:#374151; --accent:#60a5fa; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; } }
+  :root, :root[data-theme="light"] { color-scheme: light; --bg:#f5f6f8; --card:#fff; --text:#1d2129; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; --ok:#16a34a; --warn:#d97706; --bad:#dc2626; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --bg:#111827; --card:#1f2937; --text:#f3f4f6; --muted:#9ca3af; --line:#374151; --accent:#60a5fa; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; } }
+  :root[data-theme="dark"] { color-scheme: dark; --bg:#111827; --card:#1f2937; --text:#f3f4f6; --muted:#9ca3af; --line:#374151; --accent:#60a5fa; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; }
   * { box-sizing: border-box; }
   body { margin:0; font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); }
   .wrap { max-width:1120px; margin:0 auto; padding:28px 20px 60px; }
+  .topbar { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:20px; }
   h1 { font-size:22px; margin:0 0 4px; }
-  .sub { color:var(--muted); margin-bottom:20px; }
+  .sub { color:var(--muted); margin-bottom:0; }
+  #theme-toggle { flex:none; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:16px; }
   .card h2 { font-size:16px; margin:0 0 12px; }
   .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
@@ -628,8 +631,13 @@ const PAGE_TEMPLATE = `<!doctype html>
 </head>
 <body>
 <div class="wrap">
-  <h1>CodeArts 控制台 <span class="muted" style="font-size:13px">v__VERSION__</span></h1>
-  <div class="sub">本地多账号管理 · OAuth / AK/SK · 一键签到 · 积分与过期时间</div>
+  <div class="topbar">
+    <div>
+      <h1>CodeArts 控制台 <span class="muted" style="font-size:13px">v__VERSION__</span></h1>
+      <div class="sub">本地多账号管理 · OAuth / AK/SK · 一键签到 · 积分与过期时间</div>
+    </div>
+    <button class="secondary" id="theme-toggle" type="button">暗色模式</button>
+  </div>
 
   <div class="card">
     <h2>接入信息</h2>
@@ -734,6 +742,35 @@ const PAGE_TEMPLATE = `<!doctype html>
 <script>
 const CSRF = "__CSRF__";
 const $ = (id) => document.getElementById(id);
+const THEME_KEY = "codearts-console-theme";
+function preferredTheme() {
+  return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+function applyTheme(theme) {
+  const root = document.documentElement;
+  if (theme === "dark" || theme === "light") root.dataset.theme = theme;
+  else delete root.dataset.theme;
+  const effective = theme === "dark" || theme === "light" ? theme : preferredTheme();
+  const button = $("theme-toggle");
+  if (button) button.textContent = effective === "dark" ? "亮色模式" : "暗色模式";
+}
+function initTheme() {
+  let saved = null;
+  try { saved = localStorage.getItem(THEME_KEY); } catch {}
+  applyTheme(saved === "dark" || saved === "light" ? saved : null);
+  $("theme-toggle").addEventListener("click", () => {
+    const current = document.documentElement.dataset.theme || preferredTheme();
+    const next = current === "dark" ? "light" : "dark";
+    try { localStorage.setItem(THEME_KEY, next); } catch {}
+    applyTheme(next);
+  });
+  if (window.matchMedia) {
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      if (!document.documentElement.dataset.theme) applyTheme(null);
+    });
+  }
+}
+initTheme();
 function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function toast(msg) { const el = $("toast"); el.textContent = msg; el.style.display = "block"; clearTimeout(toast._t); toast._t = setTimeout(() => el.style.display = "none", 5000); }
 async function api(path, options) {
