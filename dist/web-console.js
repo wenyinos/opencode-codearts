@@ -699,7 +699,7 @@ function welfareText(w) {
   if (w.claimedToday) return "今日已领";
   return "不可用";
 }
-function creditText(m) {
+function modelCreditText(m) {
   const credits = Array.isArray(m.credit) ? m.credit : [];
   const parts = [];
   for (const c of credits) {
@@ -711,7 +711,7 @@ function creditText(m) {
   }
   return parts.length ? parts.join(" / ") : "—";
 }
-function creditTitle(m) {
+function modelCreditTitle(m) {
   const credits = Array.isArray(m.credit) ? m.credit : [];
   return credits.map(c => {
     const slot = c.time_slot_id === "off_peak" ? "错峰 " : c.time_slot_id === "default" ? "默认 " : "";
@@ -731,7 +731,7 @@ async function loadModels(silent) {
         '<td>' + esc(m.name || m.id) + '</td>' +
         '<td>' + Number(m.context_length || 0).toLocaleString("en-US") + '</td>' +
         '<td>' + Number(m.max_output_tokens || 0).toLocaleString("en-US") + '</td>' +
-        '<td title="' + esc(creditTitle(m)) + '">' + esc(creditText(m)) + '</td>' +
+        '<td title="' + esc(modelCreditTitle(m)) + '">' + esc(modelCreditText(m)) + '</td>' +
         '<td>' + (m.supports_images ? "文本 + 图片" : "文本") + '</td>';
       tbody.appendChild(tr);
     }

@@ -573,11 +573,12 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 
 ## 版本记录
 
-- **1.3.2**：网页控制台新增「刷新凭证」一次性刷新所有 OAuth 账号并同步刷新积分/签到状态，
+- **1.3.2（重发）**：网页控制台新增「刷新凭证」一次性刷新所有 OAuth 账号并同步刷新积分/签到状态，
   移除账号行内刷新按钮；新增自动签到（启动后及每 5 小时，先刷新凭证、检测未签到才领取，
   默认开启，可在运行设置关闭，已停用 OAuth 账号也参与）；新增「可用模型」实时列表，
   展示上下文、最大输出、`credit[].ratio_display` 计价倍率和图片能力，页面停留时每 5 分钟
   自动刷新；README 增加服务器 `loginctl enable-linger` 未登录开机自启说明，并删除静态模型表。
+  重发修正网页控制台账号积分显示为「—」的问题（模型计价辅助函数与账号积分函数重名）。
   测试 151 项 / 20 文件。
 - **1.3.1（重发）**：README 折叠 AK/SK 环境变量与 shell profile 配置；移除 opencode 插件
   挂载用法（插件方式已取消，代码入口仅保留兼容）；增加服务器端 SSH 端口转发部署说明；
@@ -637,7 +638,8 @@ and pins `NO_PROXY=*` when a proxy environment is present.
 disabled OAuth accounts are included and the switch lives in the runtime settings), and a
 live “available models” table with context/output, `credit[].ratio_display` pricing
 multipliers and a five-minute auto-refresh. The README also documents `loginctl
-enable-linger` for boot-time startup without login.
+enable-linger` for boot-time startup without login. The 1.3.2 reissue fixes the console
+account-credit display caused by a duplicate `creditText` helper.
 1.3.1 adds a server-deployment section covering SSH local port forwarding and the remote
 OAuth callback caveat; the console gains a runtime-settings card (concurrency, queue,
 cooldown, models, log level, SM4-GCM transport encryption) persisted in `settings.json`,

@@ -76,6 +76,8 @@ describe("web console", () => {
     expect(html).toContain("可用模型")
     expect(html).toContain("计价倍率")
     expect(html).toContain("refresh-models")
+    expect(html.match(/function creditText\(/g) ?? []).toHaveLength(1)
+    expect(html).toContain("function modelCreditText(m)")
     expect(html).toContain("自动签到")
     expect(html).not.toContain('data-action="refresh"')
     const state = (await (await fetch(`${base}/api/console/state`)).json()) as {
