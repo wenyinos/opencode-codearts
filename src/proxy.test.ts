@@ -561,6 +561,65 @@ describe("CodeArtsProxy", () => {
     expect(body.error.message).toContain("ModelArts.81114")
   })
 
+  it("normalizes an 81011 content-filter JSON response", async () => {
+    const upstream = http.createServer(async (req, res) => {
+      for await (const _chunk of req) {
+        /* drain */
+      }
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(
+        JSON.stringify({
+          error_code: "InferHub.ModelArts.81011.403",
+          error_msg: "content filtered",
+        }),
+      )
+    })
+    const upstreamPort = await listen(upstream)
+    closers.push(() => closeServer(upstream))
+
+    const proxy = await startProxy({
+      env: ENV,
+      upstreamBase: `http://127.0.0.1:${upstreamPort}/api/v2`,
+    })
+    const response = await fetch(`${baseOf(proxy)}/api/v2/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "deepseek-v4.1-flash-1017", messages: [], stream: false }),
+    })
+    expect(response.status).toBe(400)
+    const body = (await response.json()) as { error: { code: string; type: string; message: string } }
+    expect(body.error.code).toBe("codearts_content_filtered")
+    expect(body.error.type).toBe("invalid_request_error")
+    expect(body.error.message).toContain("content filtered")
+  })
+
+  it("normalizes an 81011 content-filter SSE frame", async () => {
+    const upstream = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" })
+      res.end(
+        'data: {"text":"[DONE]","error_code":"InferHub.ModelArts.81011.403","error_msg":"content filtered"}\n\n' +
+          "data: [DONE]\n\n",
+      )
+    })
+    const upstreamPort = await listen(upstream)
+    closers.push(() => closeServer(upstream))
+
+    const proxy = await startProxy({
+      env: ENV,
+      upstreamBase: `http://127.0.0.1:${upstreamPort}/api/v2`,
+    })
+    const response = await fetch(`${baseOf(proxy)}/api/v2/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify({ model: "deepseek-v4.1-flash-1017", messages: [], stream: true }),
+    })
+    expect(response.status).toBe(200)
+    const text = await response.text()
+    expect(text).toContain('"codearts_content_filtered"')
+    expect(text).toContain("content filtered")
+    expect(text).not.toContain("81011")
+  })
+
   it("serves non-streaming Anthropic Messages requests", async () => {
     const captured: Array<Record<string, unknown>> = []
     const upstream = http.createServer(async (req, res) => {

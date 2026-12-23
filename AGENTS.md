@@ -14,7 +14,7 @@
 - **所有请求直连华为云**，不使用系统代理或第三方转发。
 - opencode 自己的后台 service 与本代理是两件事：可以独立停用 opencode daemon，同时保留本代理的 systemd 服务。
 
-当前版本：`1.3.2`。最近一次发布：`v1.3.2`。
+当前版本：`1.3.3`。最近一次发布：`v1.3.3`。
 
 ## 2. 技术栈与硬约束
 
@@ -63,7 +63,7 @@
 ```bash
 npm install
 npm run typecheck     # tsc --noEmit
-npm test              # Vitest，当前 151 项
+npm test              # Vitest，当前 153 项
 npm run build         # 更新 dist/
 npm run start:proxy   # 直接启动代理
 npm start             # 可选 supervisor
@@ -260,7 +260,7 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 ## 13. 测试与实测要求
 
-当前为 **151 项 Vitest 测试，20 个测试文件**。
+当前为 **153 项 Vitest 测试，20 个测试文件**。
 
 除单元测试外，涉及客户端兼容时至少做以下实测：
 
@@ -283,7 +283,10 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
   `PLUGIN_VERSION` 在进程启动时读取 `package.json`，不会热更新；只用 `npm run build`
   而不重启，页面仍会显示旧版本。
 - 重发同一版本只在用户明确要求时进行；不要擅自 force push 或移动 tag。
-- 当前 `v1.3.2`（重发）：网页控制台新增「刷新凭证」一次性刷新所有 OAuth 账号、自动签到
+- 当前 `v1.3.3`：代理将上游内容审核错误 `InferHub.ModelArts.81011.403` 归一化为
+  `400 codearts_content_filtered`（流式返回 OpenAI `error` 事件），保留 `error_msg`；
+  不按限流处理，不触发账号切换。测试 153 项 / 20 文件。
+- `v1.3.2`（重发）：网页控制台新增「刷新凭证」一次性刷新所有 OAuth 账号、自动签到
   （启动后及每 5 小时，先刷新凭证并检测，已签到跳过；含停用 OAuth 账号）、可用模型实时列表与
   `credit[].ratio_display` 计价倍率，以及右上角亮色/暗色模式切换；README 增加
   `loginctl enable-linger` 未登录开机自启说明并删除静态模型表。重发修正网页控制台账号积分
@@ -335,12 +338,13 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 | Anthropic 流解析失败 | 检查紧凑 `data:` 和 Anthropic 转换层，不要只改 OpenAI 路径 |
 | `TM.00001001`（模型目录 400） | 签名请求是否带 `Agent-Type: PromptCenter` 和 `X-Language` |
 | `ModelArts.81101/81114`（不限模型） | 上游模型级限流（4/s、100/min、TPM），CLI 同样触发；代理已归一化为 `429 codearts_upstream_rate_limit` + `Retry-After`，不是代理问题 |
+| `InferHub.ModelArts.81011.403` | 上游内容审核拒绝（`content filtered`），不是限流；代理归一化为 `400 codearts_content_filtered`，不会自动换账号或重试 |
 | fetch 报 `Invalid character in header` | `model-name` 是否对中文模型名做了百分号编码 |
 | CLI 升级 `EXDEV: cross-device link` | `/tmp` 是 tmpfs、`$HOME` 是 xfs，升级程序 rename 跨设备失败；wrapper 已设 `TMPDIR="$HOME/.cache/codeartsdoer-tmp"`，重装 CLI 后需重新加；应急用 `cp` 安装 `agentkernel` |
 
 ## 16. 完成定义（DoD）
 
-- 回归测试覆盖问题，151 项或更新后的全部测试通过。
+- 回归测试覆盖问题，153 项或更新后的全部测试通过。
 - 网页控制台 `/dashboard` 的版本号与 `package.json` 一致（重启服务后验证）。
 - typecheck/build 通过，`dist/` 同步。
 - 文档、测试计数、故障排查说明同步。

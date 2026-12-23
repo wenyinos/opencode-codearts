@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 ![no magpie](https://img.shields.io/badge/magpie-not%20required-lightgrey)
-![tests](https://img.shields.io/badge/tests-151%20passing-success)
+![tests](https://img.shields.io/badge/tests-153%20passing-success)
 
 把[华为云码道 CodeArts（代码智能体）](https://www.huaweicloud.com/product/codearts.html)
 的模型接入 opencode / Claude Code：
@@ -549,6 +549,7 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 | `opencode` 报 `stream ended without finish_reason` | 1.1.1已在上游缺 finish 时补 `stop` / `tool_calls`；更新代理并重启 |
 | `InferHub.001001005.400` | `max_tokens` 超出模型输出上限；1.1.1会按模型 `limit.output` 自动截断 |
 | 响应 `429 codearts_upstream_rate_limit` | 上游模型级限流（`ModelArts.81101/81114`，如 4 次/秒、100 次/分、TPM 上限），CLI 同样会触发；代理会归一化为可重试的 429 并带 `Retry-After`，稍后重试即可 |
+| 响应 `400 codearts_content_filtered` | 上游内容审核拒绝（`InferHub.ModelArts.81011.403`），不是限流；按 `error_msg` 调整请求内容或换模型/请求，不会自动换账号 |
 | `ENCRYPT_DECRYPT_FAILED` | 加密请求体必须是 base64 文本；检查是否只发了原始二进制 |
 | `ENCRYPT_REPLAY_DETECTED` | 同一 `keyId` + 同一密文被重复发送；每次请求必须生成新 iv/timestamp |
 | `400 codearts_context_limit` | 提示词超过模型上下文，缩短后重试 |
@@ -574,6 +575,9 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 
 ## 版本记录
 
+- **1.3.3**：代理识别上游内容审核拒绝 `InferHub.ModelArts.81011.403`，归一化为
+  `400 codearts_content_filtered`（流式返回 OpenAI `error` 事件），并保留上游
+  `error_msg`；该错误不是限流，不触发账号切换。补充故障排查说明。测试 153 项 / 20 文件。
 - **1.3.2（重发）**：网页控制台新增「刷新凭证」一次性刷新所有 OAuth 账号并同步刷新积分/签到状态，
   移除账号行内刷新按钮；新增自动签到（启动后及每 5 小时，先刷新凭证、检测未签到才领取，
   默认开启，可在运行设置关闭，已停用 OAuth 账号也参与）；新增「可用模型」实时列表，
@@ -634,6 +638,9 @@ Anthropic (`/anthropic/v1/messages`) APIs on `127.0.0.1:17228` (override with
 and pins `NO_PROXY=*` when a proxy environment is present.
 
 `GET /usage` now includes `remaining` and `display_remaining` for each credit bucket.
+1.3.3 normalizes the upstream content-filter business error `InferHub.ModelArts.81011.403`
+into `400 codearts_content_filtered` (an OpenAI `error` SSE frame for streaming) and keeps
+the upstream `error_msg`; it is not treated as rate limiting or account failure.
 1.3.2 adds a top-right refresh-all OAuth credential button, automatic daily check-in
 (startup + every five hours, refresh credentials first and skip accounts already claimed;
 disabled OAuth accounts are included and the switch lives in the runtime settings), and a

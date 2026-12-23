@@ -277,6 +277,8 @@ CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041
   `rate_limit_error`）。
 - 上下文超长（context length / too many tokens / OverLimit…）→ 原状态码 +
   `codearts_context_limit`，消息附上该模型的 context 窗口。
+- `InferHub.ModelArts.81011.403`（`content filtered`）→ 400 `codearts_content_filtered`；
+  流式响应发出 OpenAI `error` SSE 事件，并保留上游 `error_msg`。不按限流处理，不切换账号。
 - 其他上游错误保留状态码与正文；网络错误返回 502。
 
 ## 八、模型目录与用量
@@ -360,7 +362,7 @@ src/
 ├── proxy-cli.ts          独立运行代理（npm run start:proxy）
 ├── daemon.ts             supervisor（npm start）
 ├── print-provider.ts     输出 opencode provider 配置
-└── *.test.ts             vitest（151 项）
+└── *.test.ts             vitest（153 项）
 scripts/
 ├── opencode-codearts.service
 ├── com.opencode-codearts.proxy.plist
@@ -399,7 +401,7 @@ scripts/
 
 ## 十二、测试
 
-`npm test`（vitest，151 项）：
+`npm test`（vitest，153 项）：
 
 - 签名：SHA-256/HMAC 已知向量、canonical request 布局、固定时间戳的确定性、security token。
 - 凭据：env 组合、掩码、zsh/bash/fish/sh 的 profile 顺序与 `set -gx` 解析。

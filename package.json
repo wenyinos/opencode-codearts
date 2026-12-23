@@ -1,6 +1,6 @@
 {
   "name": "opencode-codearts",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Local OpenAI/Anthropic proxy for Huawei Cloud CodeArts (码道) with a multi-account web console.",
   "type": "module",
   "license": "MIT",

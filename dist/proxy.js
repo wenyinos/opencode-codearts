@@ -85,6 +85,41 @@ const UPSTREAM_RATE_LIMIT_PATTERNS = [
 export function isUpstreamRateLimit(bodyText) {
     return UPSTREAM_RATE_LIMIT_PATTERNS.some((pattern) => pattern.test(bodyText));
 }
+const CONTENT_FILTER_PATTERN = /InferHub\.ModelArts\.81011\.403/;
+/** Extract the content-filter message from an upstream business-error record. */
+function contentFilterMessage(value) {
+    if (!value)
+        return null;
+    const code = typeof value.error_code === "string" ? value.error_code : "";
+    if (!CONTENT_FILTER_PATTERN.test(code))
+        return null;
+    const message = typeof value.error_msg === "string" ? value.error_msg.trim() : "";
+    return message || "content filtered";
+}
+/** Detect 81011 in a non-streaming JSON body and return its error message. */
+function contentFilterMessageFromText(text) {
+    try {
+        const parsed = JSON.parse(text);
+        if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const message = contentFilterMessage(parsed);
+            if (message)
+                return message;
+        }
+    }
+    catch {
+        /* fall through to raw matching */
+    }
+    return CONTENT_FILTER_PATTERN.test(text) ? "content filtered" : null;
+}
+function contentFilterResponse(message) {
+    return {
+        error: {
+            message: `CodeArts 内容审核拒绝：${message}`,
+            type: "invalid_request_error",
+            code: "codearts_content_filtered",
+        },
+    };
+}
 /** A readable hint with the model's declared context window. */
 function contextLimitHint(model) {
     const info = (loadPersistedModels() ?? CATALOG)[model];
@@ -913,17 +948,27 @@ export class CodeArtsProxy {
                 }
             }
             this.accountPool.markHealthy(lease.account.id);
-            res.statusCode = upstream.status;
-            this.copyResponseHeaders(res, upstream);
-            res.flushHeaders();
+            const contentType = upstream.headers.get("content-type") ?? "";
             if (!upstream.body) {
+                res.statusCode = upstream.status;
+                this.copyResponseHeaders(res, upstream);
+                res.flushHeaders();
                 res.end();
                 return;
             }
-            const contentType = upstream.headers.get("content-type") ?? "";
             if (!contentType.includes("text/event-stream")) {
                 try {
-                    res.end(normalizeChatCompletionBody(await upstream.text()));
+                    const text = await upstream.text();
+                    const filtered = contentFilterMessageFromText(text);
+                    if (filtered) {
+                        log.warn("upstream content filter rejected the request", { model });
+                        this.json(res, 400, contentFilterResponse(filtered));
+                        return;
+                    }
+                    res.statusCode = upstream.status;
+                    this.copyResponseHeaders(res, upstream);
+                    res.flushHeaders();
+                    res.end(normalizeChatCompletionBody(text));
                 }
                 catch (err) {
                     if (!clientGone.signal.aborted) {
@@ -936,6 +981,9 @@ export class CodeArtsProxy {
                 }
                 return;
             }
+            res.statusCode = upstream.status;
+            this.copyResponseHeaders(res, upstream);
+            res.flushHeaders();
             const state = {
                 base: null,
                 content: "",
@@ -943,6 +991,7 @@ export class CodeArtsProxy {
                 toolCalls: false,
                 fallback: false,
                 sawFinish: false,
+                contentFiltered: false,
             };
             const shouldFallback = () => !state.fallback &&
                 !state.content.trim() &&
@@ -998,6 +1047,16 @@ export class CodeArtsProxy {
                 }
                 catch {
                     await write(`${line}\n`);
+                    return;
+                }
+                if (state.contentFiltered)
+                    return;
+                const filtered = contentFilterMessage(json);
+                if (filtered) {
+                    log.warn("upstream content filter rejected the stream", { model });
+                    state.contentFiltered = true;
+                    state.sawFinish = true;
+                    await write(`data: ${JSON.stringify(contentFilterResponse(filtered))}\n\n`);
                     return;
                 }
                 state.base = json;
