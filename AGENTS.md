@@ -14,7 +14,7 @@
 - **所有请求直连华为云**，不使用系统代理或第三方转发。
 - opencode 自己的后台 service 与本代理是两件事：可以独立停用 opencode daemon，同时保留本代理的 systemd 服务。
 
-当前版本：`1.3.3`。最近一次发布：`v1.3.3`。
+当前版本：`1.3.4`。最近一次发布：`v1.3.4`。
 
 ## 2. 技术栈与硬约束
 
@@ -48,7 +48,7 @@
 | `src/web-console.ts` | `/dashboard` 页面、控制台 API、CSRF/Host 校验 |
 | `src/settings.ts` | 控制台运行设置（settings.json 0600）与有效值合并 |
 | `src/config.ts` | 端点、端口、模型目录接口、默认参数、日志 |
-| `src/builtin-models.ts` | 9 个内置模型的完整静态快照（2026-12-05，含 `model_mode`） |
+| `src/builtin-models.ts` | 9 个内置模型的完整静态快照（2026-12-26，含 `model_mode`） |
 | `src/models.ts` | 实时模型、快照、旧快照补全、用户模型合并 |
 | `src/vision-routing.ts` | 文本模型遇新图片的视觉回落 |
 | `src/http.ts` / `src/network-error.ts` | 直连 fetch、DNS/连接/超时/TLS 错误提示 |
@@ -283,7 +283,10 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
   `PLUGIN_VERSION` 在进程启动时读取 `package.json`，不会热更新；只用 `npm run build`
   而不重启，页面仍会显示旧版本。
 - 重发同一版本只在用户明确要求时进行；不要擅自 force push 或移动 tag。
-- 当前 `v1.3.3`：代理将上游内容审核错误 `InferHub.ModelArts.81011.403` 归一化为
+- 当前 `v1.3.4`：复核 CodeArts CLI 26.12.5 与上游 9 个模型，协议无需变化；同步静态
+  快照中 `speed` 的倍率展示（0.08x~0.18x / 0.08x~0.12x），快照日期更新为 2026-12-26。
+  测试 153 项 / 20 文件。
+- `v1.3.3`：代理将上游内容审核错误 `InferHub.ModelArts.81011.403` 归一化为
   `400 codearts_content_filtered`（流式返回 OpenAI `error` 事件），保留 `error_msg`；
   不按限流处理，不触发账号切换。测试 153 项 / 20 文件。
 - `v1.3.2`（重发）：网页控制台新增「刷新凭证」一次性刷新所有 OAuth 账号、自动签到

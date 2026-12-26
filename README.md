@@ -278,7 +278,7 @@ claude
 - 写入 `models.json` 快照；
 - 出现在 `npm run print-provider` 生成的 provider 配置里。
 
-静态冷启动目录 `src/builtin-models.ts` 也是同一份完整快照（9 个模型，2026-12-05）。
+静态冷启动目录 `src/builtin-models.ts` 也是同一份完整快照（9 个模型，2026-12-26）。
 
 **视觉回落**：文本模型收到新图片时自动转发到 `CODEARTS_VISION_MODEL`（默认
 `glm-5.3-flash`）；历史图片会被替换为文本占位符，避免后续文本轮次报错。
@@ -575,6 +575,10 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 
 ## 版本记录
 
+- **1.3.4**：2026-12-26 复核 CodeArts CLI 仍为最新 `26.12.5`，上游 `/v1/model/builtin`
+  仍返回 9 个模型，代理协议端点与客户端版本头无需变化；同步静态冷启动快照中 `speed`
+  （智速模式）的倍率展示为 `0.08x~0.18x` / `0.08x~0.12x`，快照日期更新为 2026-12-26。
+  测试 153 项 / 20 文件。
 - **1.3.3**：代理识别上游内容审核拒绝 `InferHub.ModelArts.81011.403`，归一化为
   `400 codearts_content_filtered`（流式返回 OpenAI `error` 事件），并保留上游
   `error_msg`；该错误不是限流，不触发账号切换。补充故障排查说明。测试 153 项 / 20 文件。
@@ -638,6 +642,9 @@ Anthropic (`/anthropic/v1/messages`) APIs on `127.0.0.1:17228` (override with
 and pins `NO_PROXY=*` when a proxy environment is present.
 
 `GET /usage` now includes `remaining` and `display_remaining` for each credit bucket.
+1.3.4 re-probes CodeArts CLI (still 26.12.5) and `/v1/model/builtin` (still 9 models), so
+the proxy protocol and client-version headers are unchanged; the static snapshot syncs the
+`speed` pricing display to `0.08x~0.18x` / `0.08x~0.12x`.
 1.3.3 normalizes the upstream content-filter business error `InferHub.ModelArts.81011.403`
 into `400 codearts_content_filtered` (an OpenAI `error` SSE frame for streaming) and keeps
 the upstream `error_msg`; it is not treated as rate limiting or account failure.

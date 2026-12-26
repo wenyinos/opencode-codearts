@@ -283,6 +283,8 @@ CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041
 
 ## 八、模型目录与用量
 
+- `src/builtin-models.ts` 为 2026-12-26 的上游 `/v1/model/builtin` 9 模型静态快照，
+  包含 `credit`、`time_slots`、`model_mode` 等全部原始字段；实时列表优先于静态快照。
 - 实时来源：`GET /v1/model/builtin`（签名 GET，额外头 `Agent-Type: PromptCenter`、
   `X-Language: zh-cn`）。
 - **保留全部上游参数**：`model_id`、`model_name`、`model_category`、`model_desc`、

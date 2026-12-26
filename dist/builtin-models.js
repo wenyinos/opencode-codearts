@@ -1,4 +1,4 @@
-// Snapshot of GET /v1/model/builtin (2026-12-05). Keep every upstream field:
+// Snapshot of GET /v1/model/builtin (2026-12-26). Keep every upstream field:
 // the proxy persists and exposes this metadata, and /models returns it too.
 // Regenerate with: curl the signed endpoint and replace the array.
 export const BUILTIN_MODELS = [
@@ -322,7 +322,7 @@ export const BUILTIN_MODELS = [
                 "cache_price": "0.04",
                 "output_price": "8",
                 "status": "0",
-                "ratio_display": "0.18x",
+                "ratio_display": "0.08x~0.18x",
                 "time_slot_id": "default",
                 "before_display_ratio": null
             },
@@ -336,9 +336,9 @@ export const BUILTIN_MODELS = [
                 "cache_price": "0.02",
                 "output_price": "4",
                 "status": "0",
-                "ratio_display": "0.12x",
+                "ratio_display": "0.08x~0.12x",
                 "time_slot_id": "off_peak",
-                "before_display_ratio": "0.18x"
+                "before_display_ratio": "0.08x~0.18x"
             }
         ],
         "time_slots": {
