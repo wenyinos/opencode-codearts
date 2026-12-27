@@ -1,4 +1,4 @@
-// Snapshot of GET /v1/model/builtin (2026-12-26). Keep every upstream field:
+// Snapshot of GET /v1/model/builtin (2026-12-27). Keep every upstream field:
 // the proxy persists and exposes this metadata, and /models returns it too.
 // Regenerate with: curl the signed endpoint and replace the array.
 
@@ -101,6 +101,39 @@ export const BUILTIN_MODELS: Array<Record<string, unknown>> = [
     "max_tokens": 65536,
     "context_window": 1048576,
     "model_mode": null
+  },
+  {
+    "model_id": "glm-5.4",
+    "model_name": "GLM-5.4",
+    "model_category": "文本生成",
+    "enable": true,
+    "display_enabled": true,
+    "model_desc": "【限时体验】以计算深度换智能，泛 Coding 一触即达",
+    "model_sku": null,
+    "provider": "internal",
+    "channel_source": "codearts",
+    "credit": [
+      {
+        "input_from": 0,
+        "input_to": -1,
+        "output_from": 0,
+        "output_to": -1,
+        "ratio": "0.0438",
+        "input_price": "8",
+        "cache_price": "2",
+        "output_price": "28",
+        "status": "0",
+        "ratio_display": "0.8x",
+        "time_slot_id": null,
+        "before_display_ratio": null
+      }
+    ],
+    "time_slots": {},
+    "intervals": [],
+    "supports_images": true,
+    "max_tokens": 65536,
+    "context_window": 1048576,
+    "model_mode": "ultimate"
   },
   {
     "model_id": "glm-5.3-flash",

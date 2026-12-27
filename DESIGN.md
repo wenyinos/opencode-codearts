@@ -113,17 +113,17 @@ Authorization = "SDK-HMAC-SHA256 Access=<AK>,SignedHeaders=<...>,Signature=<...>
 
 ### 风控与追踪头
 
-`codearts run --print-logs --log-level DEBUG` 实测 CLI 26.12.5 会发送并签名以下头；代理逐一补齐：
+`codearts run --print-logs --log-level DEBUG` 实测 CLI 26.12.8.5 会发送并签名以下头；代理逐一补齐：
 
-CLI 26.12.5 相对 26.11.33 未改协议头集合与端点（仅新增内部的 `x-codeagent-silent` 与
-`/api/v1/queue/wait/query`）；代理同步版本头即可。
+CLI 26.12.8.5 相对 26.12.5 未改聊天协议头集合与端点（新增的 `/v1/identity/tickets`
+属 CLI 内部 OAuth 身份模块，与代理无关）；代理同步版本头即可。
 
 | 类别 | 头 |
 | --- | --- |
 | 追踪 | `x-ot-trace-id`（32 hex）、`x-ot-span-id`（16 hex）、`x-snap-traceid`（`<trace>_<span>`） |
 | 会话 | `x-ot-session-id`、`x-ot-parent-session-id`、`user-session-id`、`x-session-affinity` |
-| 客户端 | `x-ot-client-type: CLI`、`x-ot-client-version: 26.12.5`、`x-ot-function: agent-tui`、`client-ip` |
-| 插件/IDE | `plugin-name: CLI`、`plugin-version: 26.12.5`、`ide-name: CLI`、`ide-version: ""` |
+| 客户端 | `x-ot-client-type: CLI`、`x-ot-client-version: 26.12.8.5`、`x-ot-function: agent-tui`、`client-ip` |
+| 插件/IDE | `plugin-name: CLI`、`plugin-version: 26.12.8.5`、`ide-name: CLI`、`ide-version: ""` |
 | 请求 | `user-msg-id`、`x-message-id`、`created-time`、`model-id`、`model-name`、`x-language: zh-cn`、`x-remote-origin-url` |
 
 - 每次请求生成新的 trace/span、message id 和 created-time；`x-snap-traceid` 由二者拼接。
@@ -283,7 +283,7 @@ CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041
 
 ## 八、模型目录与用量
 
-- `src/builtin-models.ts` 为 2026-12-26 的上游 `/v1/model/builtin` 9 模型静态快照，
+- `src/builtin-models.ts` 为 2026-12-27 的上游 `/v1/model/builtin` 10 模型静态快照，
   包含 `credit`、`time_slots`、`model_mode` 等全部原始字段；实时列表优先于静态快照。
 - 实时来源：`GET /v1/model/builtin`（签名 GET，额外头 `Agent-Type: PromptCenter`、
   `X-Language: zh-cn`）。
@@ -432,7 +432,7 @@ scripts/
 
 真实环境冒烟（单测之外）：
 
-- `GET /v1/model/builtin` → 200，9 个模型；
+- `GET /v1/model/builtin` → 200，10 个模型；
 - `GET /models/GLM-5.2` → 含 `model_desc`、`model_category`、`credit`、`time_slots`、
   `upstream` 等全部字段；
 - OpenAI chat（`stream:false` / `stream:true`）→ 200，SSE 正常；

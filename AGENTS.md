@@ -14,7 +14,7 @@
 - **所有请求直连华为云**，不使用系统代理或第三方转发。
 - opencode 自己的后台 service 与本代理是两件事：可以独立停用 opencode daemon，同时保留本代理的 systemd 服务。
 
-当前版本：`1.3.4`。最近一次发布：`v1.3.4`。
+当前版本：`1.3.5`。最近一次发布：`v1.3.5`。
 
 ## 2. 技术栈与硬约束
 
@@ -48,7 +48,7 @@
 | `src/web-console.ts` | `/dashboard` 页面、控制台 API、CSRF/Host 校验 |
 | `src/settings.ts` | 控制台运行设置（settings.json 0600）与有效值合并 |
 | `src/config.ts` | 端点、端口、模型目录接口、默认参数、日志 |
-| `src/builtin-models.ts` | 9 个内置模型的完整静态快照（2026-12-26，含 `model_mode`） |
+| `src/builtin-models.ts` | 10 个内置模型的完整静态快照（2026-12-27，含 `model_mode`） |
 | `src/models.ts` | 实时模型、快照、旧快照补全、用户模型合并 |
 | `src/vision-routing.ts` | 文本模型遇新图片的视觉回落 |
 | `src/http.ts` / `src/network-error.ts` | 直连 fetch、DNS/连接/超时/TLS 错误提示 |
@@ -159,7 +159,7 @@ npm run print-provider
      （base64 文本），用密文重新签名且只签基础头；失败自动回退明文。
 10. 补齐 CodeArts CLI 风控/追踪头：`x-ot-trace-id`、`x-ot-span-id`、`x-snap-traceid`、
     `x-ot-session-id`、`x-ot-parent-session-id`、`user-session-id`、`x-session-affinity`、
-    `x-ot-function: agent-tui`、`x-ot-client-type: CLI`、`x-ot-client-version: 26.12.5`、
+    `x-ot-function: agent-tui`、`x-ot-client-type: CLI`、`x-ot-client-version: 26.12.8.5`、
     `plugin-name/version`、`ide-name/version`、`x-language`、`x-remote-origin-url`、`client-ip`、
     `user-msg-id`、`x-message-id`、`created-time`、`model-id`、`model-name`（非 ASCII 名做
     百分号编码，和 CLI 一致）。
@@ -214,7 +214,7 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 ## 10. 模型目录
 
-- 内置 9 个模型，保留全部上游字段，包括 `model_desc`、`model_category`、`model_sku`、`provider`、`channel_source`、`credit`、`time_slots`、`intervals` 等。
+- 内置 10 个模型，保留全部上游字段，包括 `model_desc`、`model_category`、`model_sku`、`provider`、`channel_source`、`credit`、`time_slots`、`intervals` 等。
 - 优先实时 `/v1/model/builtin`，失败时使用静态目录和快照。
 - 实时请求必须带签名头 `Agent-Type: PromptCenter` 和 `X-Language: zh-cn`，否则上游返回
   `TM.00001001 请求头Agent-Type为空`（26.11.21 起实测）。
@@ -283,7 +283,12 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
   `PLUGIN_VERSION` 在进程启动时读取 `package.json`，不会热更新；只用 `npm run build`
   而不重启，页面仍会显示旧版本。
 - 重发同一版本只在用户明确要求时进行；不要擅自 force push 或移动 tag。
-- 当前 `v1.3.4`：复核 CodeArts CLI 26.12.5 与上游 9 个模型，协议无需变化；同步静态
+- 当前 `v1.3.5`：同步 CodeArts CLI `26.12.8.5` 的 `x-ot-client-version` /
+  `plugin-version` / `user-agent`；实测聊天协议、签名、密钥交换与 SM4-GCM 端点均无变化
+  （新增的 `/v1/identity/tickets` 属 CLI 内部 OAuth 身份模块）。上游 `/v1/model/builtin`
+  新增 `glm-5.4`（`model_mode: ultimate`、支持图片、1,048,576 上下文、65,536 输出、
+  0.8x 倍率），静态快照更新为 10 个模型（2026-12-27）。测试 153 项 / 20 文件。
+- `v1.3.4`：复核 CodeArts CLI 26.12.5 与上游 9 个模型，协议无需变化；同步静态
   快照中 `speed` 的倍率展示（0.08x~0.18x / 0.08x~0.12x），快照日期更新为 2026-12-26。
   测试 153 项 / 20 文件。
 - `v1.3.3`：代理将上游内容审核错误 `InferHub.ModelArts.81011.403` 归一化为

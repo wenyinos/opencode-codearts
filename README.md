@@ -252,6 +252,24 @@ claude
 † Kimi 未做长上下文实测（输入 20 元/M、输出 100 元/M，成本过高），
 输入上限取自官方 `config.json` 的 1,048,576。
 
+### ModelScope 模型卡（2026-12-27 核对）
+
+按实际 `/v1/model/builtin` 返回的 `model_id` 在 ModelScope 找到的模型卡如下；摘要取自模型卡
+README 与 `config.json`，不是 CodeArts 产品目录口径：
+
+| 实际模型 | ModelScope 模型卡 | 模型卡摘要 |
+| --- | --- | --- |
+| `GLM-5.2` | [ZhipuAI/GLM-5.2](https://modelscope.cn/models/ZhipuAI/GLM-5.2) | MIT；`GlmMoeDsaForCausalLM`；78 层 / hidden 6144；1,048,576 上下文；BF16 权重约 1.5 TB |
+| `openpangu-2.1-pro` | 未找到公开模型卡 | 无公开权重；目录口径 512K 上下文 |
+| `glm-5.3` | [ZhipuAI/GLM-5.3](https://modelscope.cn/models/ZhipuAI/GLM-5.3) | GLM-5.3 License；与 GLM-5.2 同基座；FP8 E4M3；1,048,576 上下文 |
+| `glm-5.4` | [ZhipuAI/GLM-5.4](https://modelscope.cn/models/ZhipuAI/GLM-5.4) | GLM-5.4 License；`GlmLoopForConditionalGeneration`（`glm_loop`）；MXFP8 E4M3；1,048,576 上下文；权重约 780 GB；官方称对标 2T–3T 参数模型 |
+| `glm-5.3-flash` | [ZhipuAI/GLM-5.3-Flash](https://modelscope.cn/models/ZhipuAI/GLM-5.3-Flash) | MIT；`Glm5NextForConditionalGeneration`；320B 总参 / 18B 激活；原生多模态；1,048,576 上下文 |
+| `glm-5.2-sft-harmony` | 未找到公开模型卡 | 华为内部增训；无公开权重 |
+| `deepseek-v4.1-flash-1017` | [deepseek-ai/DeepSeek-V4.1-Flash-1017](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash-1017) | MIT；`DeepseekV41ForCausalLM`；1M 上下文；FP8 权重约 510 GB；原生多模态 |
+| `kimi-k3` | [moonshotai/Kimi-K3](https://modelscope.cn/models/moonshotai/Kimi-K3) | Kimi K3 License；MoE 2.8T 总参 / 104B 激活；93 层；1,048,576 上下文；原生多模态 |
+| `kimi-k3.1-pro` | [moonshotai/Kimi-K3.1-Pro](https://modelscope.cn/models/moonshotai/Kimi-K3.1-Pro) | Kimi K3.1 Pro License；MoE 2.8T 总参 / 104B 激活；93 层；1,048,576 上下文；原生多模态 |
+| `speed` | 无独立模型卡 | 上游路由别名，实测路由到 `deepseek-v4.1-flash-1017` |
+
 补充说明：
 
 - 超限报文会直接给出真实上限，例如 `maximum input length 307200`（GLM-5.2）、
@@ -264,6 +282,8 @@ claude
   `glm-5.2-sft-harmony` 是唯一响应 id 与请求 id 不同的模型（`glm-5.2-harmony`）。
 - 同一段中文 prompt 的 `prompt_tokens` 分别为 44（GLM 系）、61（DeepSeek 系）、
   116（Kimi 系），对应不同 tokenizer / 后端，不是同一模型换名。
+- 2026-12-27 上游目录新增 `glm-5.4`：`model_mode: ultimate`、支持图片、1,048,576 上下文、
+  65,536 输出、计价倍率 `0.8x`；因暂无同等长上下文实测数据，未列入上表，静态快照已包含。
 
 列表优先使用 `/v1/model/builtin` 的实时结果，并缓存到
 `~/.config/opencode/opencode-codearts/models.json`，供下次启动使用。
@@ -278,7 +298,7 @@ claude
 - 写入 `models.json` 快照；
 - 出现在 `npm run print-provider` 生成的 provider 配置里。
 
-静态冷启动目录 `src/builtin-models.ts` 也是同一份完整快照（9 个模型，2026-12-26）。
+静态冷启动目录 `src/builtin-models.ts` 也是同一份完整快照（10 个模型，2026-12-27）。
 
 **视觉回落**：文本模型收到新图片时自动转发到 `CODEARTS_VISION_MODEL`（默认
 `glm-5.3-flash`）；历史图片会被替换为文本占位符，避免后续文本轮次报错。
@@ -488,11 +508,11 @@ CodeArts 每个账号**最多 3 个并发会话**，第 4 个会被上游直接�
 
 ### 风控与追踪头
 
-代理按 CodeArts CLI 26.12.5 的实际请求补齐并签名以下头，避免上游把代理请求视为匿名客户端：
+代理按 CodeArts CLI 26.12.8.5 的实际请求补齐并签名以下头，避免上游把代理请求视为匿名客户端：
 
 - 追踪：`x-ot-trace-id`、`x-ot-span-id`、`x-snap-traceid`
 - 会话：`x-ot-session-id`、`x-ot-parent-session-id`、`user-session-id`、`x-session-affinity`
-- 客户端：`x-ot-client-type: CLI`、`x-ot-client-version: 26.12.5`、`x-ot-function: agent-tui`、`client-ip`
+- 客户端：`x-ot-client-type: CLI`、`x-ot-client-version: 26.12.8.5`、`x-ot-function: agent-tui`、`client-ip`
 - 插件/IDE：`plugin-name`、`plugin-version`、`ide-name`、`ide-version`
 - 请求：`user-msg-id`、`x-message-id`、`created-time`、`model-id`、`model-name`、
   `x-language: zh-cn`、`x-remote-origin-url`
@@ -503,7 +523,7 @@ CodeArts 每个账号**最多 3 个并发会话**，第 4 个会被上游直接�
 
 ### 传输加密（可选）
 
-CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM 传输加密。
+CLI 26.12.8.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM 传输加密。
 代理实现了同一套协议，由 `CODEARTS_TRANSPORT_ENCRYPT=1` 开启（**默认关闭**）：
 
 1. `POST /api/v1/security/key-exchange` 协商会话密钥（ECDH P-256 → SHA-256 取前 16 字节）。
@@ -554,7 +574,7 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 | `ENCRYPT_REPLAY_DETECTED` | 同一 `keyId` + 同一密文被重复发送；每次请求必须生成新 iv/timestamp |
 | `400 codearts_context_limit` | 提示词超过模型上下文，缩短后重试 |
 | 端口 17228 被占用 | 若占用者也是本代理会直接复用；否则用 `CODEARTS_PROXY_PORT` 换端口 |
-| 模型列表为空 | 先 `curl 127.0.0.1:17228/models`；无实时列表时用静态 9 个模型兜底 |
+| 模型列表为空 | 先 `curl 127.0.0.1:17228/models`；无实时列表时用静态 10 个模型兜底 |
 | 想看详细日志 | `export CODEARTS_LOG_LEVEL=debug`，然后重启代理/opencode |
 
 ## 说明与限制
@@ -575,6 +595,12 @@ CLI 26.12.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM �
 
 ## 版本记录
 
+- **1.3.5**：2026-12-27 同步 CodeArts CLI `26.12.8.5`（`x-ot-client-version` /
+  `plugin-version` / `user-agent`）；实测聊天协议、签名、密钥交换与 SM4-GCM 端点均无变化
+  （新增的 `/v1/identity/tickets` 属 CLI 内部 OAuth 身份模块，与代理无关）。上游
+  `/v1/model/builtin` 新增 `glm-5.4`：`model_mode: ultimate`、支持图片、1,048,576 上下文、
+  65,536 输出、计价倍率 `0.8x`；静态快照更新为 10 个模型（2026-12-27）。README 增补
+  ModelScope 模型卡核对表（实际模型 → 模型卡 → 架构/许可/权重摘要）。测试 153 项 / 20 文件。
 - **1.3.4**：2026-12-26 复核 CodeArts CLI 仍为最新 `26.12.5`，上游 `/v1/model/builtin`
   仍返回 9 个模型，代理协议端点与客户端版本头无需变化；同步静态冷启动快照中 `speed`
   （智速模式）的倍率展示为 `0.08x~0.18x` / `0.08x~0.12x`，快照日期更新为 2026-12-26。
@@ -642,7 +668,10 @@ Anthropic (`/anthropic/v1/messages`) APIs on `127.0.0.1:17228` (override with
 and pins `NO_PROXY=*` when a proxy environment is present.
 
 `GET /usage` now includes `remaining` and `display_remaining` for each credit bucket.
-1.3.4 re-probes CodeArts CLI (still 26.12.5) and `/v1/model/builtin` (still 9 models), so
+1.3.5 aligns the client headers with CodeArts CLI 26.12.8.5 and syncs the static snapshot to
+10 models, adding `glm-5.4` (`model_mode: ultimate`, image input, 1,048,576 context, 65,536
+output, 0.8x credit ratio); the chat protocol, signing and SM4-GCM endpoints are unchanged.
+1.3.4 re-probes CodeArts CLI (26.12.5 then) and `/v1/model/builtin` (9 models at the time), so
 the proxy protocol and client-version headers are unchanged; the static snapshot syncs the
 `speed` pricing display to `0.08x~0.18x` / `0.08x~0.12x`.
 1.3.3 normalizes the upstream content-filter business error `InferHub.ModelArts.81011.403`
