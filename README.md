@@ -227,23 +227,24 @@ claude
 
 ## 模型与上下文
 
-### 实际模型详情（2026-12-13 实测）
+### 实际模型详情（2026-12-13 实测，2026-12-27 补充 glm-5.4）
 
 `/models` 和网页控制台显示的 `context` / `output` 是产品目录口径，不等于上游硬限制。
 下表用 AK/SK 直连 `/api/v2/chat/completions`（绕过代理的 `max_tokens` 截断）实测真实
-输入上限，并用 HuggingFace / ModelScope 的官方 `config.json` 与 safetensors 统计核对参数：
+输入上限，并用 ModelScope 的官方模型卡、`config.json` 与 safetensors 统计核对参数：
 
-| 请求 id | 上游响应 `model` | 公开仓库 | 总参数 | 权重格式 | 实测输入上限 | 输出 |
+| 请求 id | 上游响应 `model` | ModelScope 模型卡 | 总参数 | 权重格式 | 实测输入上限 | 输出 |
 | --- | --- | --- | ---: | --- | ---: | ---: |
-| `GLM-5.2` | `glm-5.2` | `zai-org/GLM-5.2` | 753.3B | BF16 | 307,200 | 131,072* |
-| `openpangu-2.1-pro` | `openpangu-2.1-pro` | 无公开（2.0-Pro 为 541.5B） | — | — | 512,000 | 70,000 实测 |
-| `glm-5.3` | `glm-5.3` | `zai-org/GLM-5.3` | 753.3B | FP8 E4M3 | 1,044,480 | 131,072* |
-| `glm-5.3-flash` | `glm-5.3-flash` | `zai-org/GLM-5.3-Flash` | 321.3B | FP8 E4M3 | ~1,048,576 | 131,072* |
-| `glm-5.2-sft-harmony` | `glm-5.2-harmony` | 无公开（华为内部增训） | — | — | 196,608 | 131,072* |
-| `deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash-1017` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | 763.2B | FP8 + INT8 + FP4 experts | 1,048,576 | 131,072* |
-| `kimi-k3` | `kimi-k3` | `moonshotai/Kimi-K3` | 2.78T | MXFP4 4-bit | 1,048,576† | 131,072* |
-| `kimi-k3.1-pro` | `kimi-k3.1-pro` | `moonshotai/Kimi-K3.1-Pro` | 2.78T | MXFP4 4-bit | 1,048,576† | 131,072* |
-| `speed` | `deepseek-v4.1-flash-1017` | 路由别名 | — | — | 1,048,576 | 131,072* |
+| `GLM-5.2` | `glm-5.2` | [ZhipuAI/GLM-5.2](https://modelscope.cn/models/ZhipuAI/GLM-5.2) | 753.3B | BF16 | 307,200 | 131,072* |
+| `openpangu-2.1-pro` | `openpangu-2.1-pro` | 无公开模型卡（2.0-Pro 为 541.5B） | — | — | 512,000 | 70,000 实测 |
+| `glm-5.3` | `glm-5.3` | [ZhipuAI/GLM-5.3](https://modelscope.cn/models/ZhipuAI/GLM-5.3) | 753.3B | FP8 E4M3 | 1,044,480 | 131,072* |
+| `glm-5.4` | `glm-5.4` | [ZhipuAI/GLM-5.4](https://modelscope.cn/models/ZhipuAI/GLM-5.4) | 约 780B（权重 780.2 GB） | MXFP8 E4M3 | 目录 1,048,576‡ | 65,536‡ |
+| `glm-5.3-flash` | `glm-5.3-flash` | [ZhipuAI/GLM-5.3-Flash](https://modelscope.cn/models/ZhipuAI/GLM-5.3-Flash) | 320B（18B 激活） | FP8 E4M3 | ~1,048,576 | 131,072* |
+| `glm-5.2-sft-harmony` | `glm-5.2-harmony` | 无公开模型卡（华为内部增训） | — | — | 196,608 | 131,072* |
+| `deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash-1017` | [deepseek-ai/DeepSeek-V4.1-Flash-1017](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash-1017) | 763.2B | FP8 + INT8 + FP4 experts | 1,048,576 | 131,072* |
+| `kimi-k3` | `kimi-k3` | [moonshotai/Kimi-K3](https://modelscope.cn/models/moonshotai/Kimi-K3) | 2.8T（104B 激活） | MXFP4 4-bit | 1,048,576† | 131,072* |
+| `kimi-k3.1-pro` | `kimi-k3.1-pro` | [moonshotai/Kimi-K3.1-Pro](https://modelscope.cn/models/moonshotai/Kimi-K3.1-Pro) | 2.8T（104B 激活） | MXFP4 4-bit | 1,048,576† | 131,072* |
+| `speed` | `deepseek-v4.1-flash-1017` | 无独立模型卡（路由别名） | — | — | 1,048,576 | 131,072* |
 
 \* 上游接受 `max_tokens=131072`，参数层不校验；代理仍按目录 `limit.output`
 （65,536 / 65,535）截断。`openpangu-2.1-pro` 已实测生成 70,000 tokens
@@ -252,23 +253,8 @@ claude
 † Kimi 未做长上下文实测（输入 20 元/M、输出 100 元/M，成本过高），
 输入上限取自官方 `config.json` 的 1,048,576。
 
-### ModelScope 模型卡（2026-12-27 核对）
-
-按实际 `/v1/model/builtin` 返回的 `model_id` 在 ModelScope 找到的模型卡如下；摘要取自模型卡
-README 与 `config.json`，不是 CodeArts 产品目录口径：
-
-| 实际模型 | ModelScope 模型卡 | 模型卡摘要 |
-| --- | --- | --- |
-| `GLM-5.2` | [ZhipuAI/GLM-5.2](https://modelscope.cn/models/ZhipuAI/GLM-5.2) | MIT；`GlmMoeDsaForCausalLM`；78 层 / hidden 6144；1,048,576 上下文；BF16 权重约 1.5 TB |
-| `openpangu-2.1-pro` | 未找到公开模型卡 | 无公开权重；目录口径 512K 上下文 |
-| `glm-5.3` | [ZhipuAI/GLM-5.3](https://modelscope.cn/models/ZhipuAI/GLM-5.3) | GLM-5.3 License；与 GLM-5.2 同基座；FP8 E4M3；1,048,576 上下文 |
-| `glm-5.4` | [ZhipuAI/GLM-5.4](https://modelscope.cn/models/ZhipuAI/GLM-5.4) | GLM-5.4 License；`GlmLoopForConditionalGeneration`（`glm_loop`）；MXFP8 E4M3；1,048,576 上下文；权重约 780 GB；官方称对标 2T–3T 参数模型 |
-| `glm-5.3-flash` | [ZhipuAI/GLM-5.3-Flash](https://modelscope.cn/models/ZhipuAI/GLM-5.3-Flash) | MIT；`Glm5NextForConditionalGeneration`；320B 总参 / 18B 激活；原生多模态；1,048,576 上下文 |
-| `glm-5.2-sft-harmony` | 未找到公开模型卡 | 华为内部增训；无公开权重 |
-| `deepseek-v4.1-flash-1017` | [deepseek-ai/DeepSeek-V4.1-Flash-1017](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash-1017) | MIT；`DeepseekV41ForCausalLM`；1M 上下文；FP8 权重约 510 GB；原生多模态 |
-| `kimi-k3` | [moonshotai/Kimi-K3](https://modelscope.cn/models/moonshotai/Kimi-K3) | Kimi K3 License；MoE 2.8T 总参 / 104B 激活；93 层；1,048,576 上下文；原生多模态 |
-| `kimi-k3.1-pro` | [moonshotai/Kimi-K3.1-Pro](https://modelscope.cn/models/moonshotai/Kimi-K3.1-Pro) | Kimi K3.1 Pro License；MoE 2.8T 总参 / 104B 激活；93 层；1,048,576 上下文；原生多模态 |
-| `speed` | 无独立模型卡 | 上游路由别名，实测路由到 `deepseek-v4.1-flash-1017` |
+‡ `glm-5.4` 未做独立长上下文实测；输入/输出取自上游目录，架构 `GlmLoopForConditionalGeneration`
+（`glm_loop`）、`MXFP8 E4M3` 与权重规模来自 ModelScope 模型卡 / `config.json`（2026-12-27 核对）。
 
 补充说明：
 
@@ -283,7 +269,8 @@ README 与 `config.json`，不是 CodeArts 产品目录口径：
 - 同一段中文 prompt 的 `prompt_tokens` 分别为 44（GLM 系）、61（DeepSeek 系）、
   116（Kimi 系），对应不同 tokenizer / 后端，不是同一模型换名。
 - 2026-12-27 上游目录新增 `glm-5.4`：`model_mode: ultimate`、支持图片、1,048,576 上下文、
-  65,536 输出、计价倍率 `0.8x`；因暂无同等长上下文实测数据，未列入上表，静态快照已包含。
+  65,536 输出、计价倍率 `0.8x`；已列入上表（输入/输出为目录口径，未做独立长上下文实测），
+  静态快照已包含。
 
 列表优先使用 `/v1/model/builtin` 的实时结果，并缓存到
 `~/.config/opencode/opencode-codearts/models.json`，供下次启动使用。
@@ -599,8 +586,9 @@ CLI 26.12.8.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM
   `plugin-version` / `user-agent`）；实测聊天协议、签名、密钥交换与 SM4-GCM 端点均无变化
   （新增的 `/v1/identity/tickets` 属 CLI 内部 OAuth 身份模块，与代理无关）。上游
   `/v1/model/builtin` 新增 `glm-5.4`：`model_mode: ultimate`、支持图片、1,048,576 上下文、
-  65,536 输出、计价倍率 `0.8x`；静态快照更新为 10 个模型（2026-12-27）。README 增补
-  ModelScope 模型卡核对表（实际模型 → 模型卡 → 架构/许可/权重摘要）。测试 153 项 / 20 文件。
+  65,536 输出、计价倍率 `0.8x`；静态快照更新为 10 个模型（2026-12-27）。README「实际模型
+  详情」表直接补充 ModelScope 模型卡链接与 `glm-5.4` 行（架构/许可/权重来自模型卡与
+  `config.json`）。测试 153 项 / 20 文件。
 - **1.3.4**：2026-12-26 复核 CodeArts CLI 仍为最新 `26.12.5`，上游 `/v1/model/builtin`
   仍返回 9 个模型，代理协议端点与客户端版本头无需变化；同步静态冷启动快照中 `speed`
   （智速模式）的倍率展示为 `0.08x~0.18x` / `0.08x~0.12x`，快照日期更新为 2026-12-26。
