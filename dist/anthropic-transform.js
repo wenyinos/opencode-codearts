@@ -497,36 +497,43 @@ function processChunk(chunk, state) {
     const hasToolCalls = toolCalls && toolCalls.length > 0;
     const hasText = delta.content != null && delta.content !== "";
     const reasoning = extractReasoning(delta);
-    if (hasToolCalls) {
-        const isNew = state.currentBlockType !== "tool_use" || !!(toolCalls[0]?.function?.name);
-        if (isNew && state.blockStartSent && !state.blockStopSent) {
-            if (state.currentBlockType !== "tool_use")
-                closeCurrentBlock(state);
-        }
-        handleToolCalls(toolCalls, state);
+    // A single OpenAI delta may carry several content types at once. Process
+    // all of them in a deterministic order (thinking → text → tool), closing
+    // and switching Anthropic blocks before each type. The old mutually
+    // exclusive priority chain silently dropped text/reasoning whenever tool
+    // calls shared the same delta.
+    if (reasoning) {
+        prepareBlock(state, "thinking");
+        handleThinking(reasoning, state);
     }
-    else if (hasText) {
-        const isNew = state.currentBlockType !== "text" || !state.blockStartSent;
-        if (isNew && state.blockStartSent && !state.blockStopSent) {
-            if (state.currentBlockType === "tool_use")
-                closeAllToolBlocks(state);
-            else
-                closeCurrentBlock(state);
-        }
+    if (hasText) {
+        prepareBlock(state, "text");
         handleText(delta, state);
     }
-    else if (reasoning) {
-        const isNew = state.currentBlockType !== "thinking" || !state.blockStartSent;
-        if (isNew && state.blockStartSent && !state.blockStopSent) {
-            if (state.currentBlockType === "tool_use")
-                closeAllToolBlocks(state);
-            else
-                closeCurrentBlock(state);
-        }
-        handleThinking(reasoning, state);
+    if (hasToolCalls) {
+        const isNew = state.currentBlockType !== "tool_use" || !!(toolCalls[0]?.function?.name);
+        if (isNew)
+            prepareBlock(state, "tool_use");
+        handleToolCalls(toolCalls, state);
     }
     if (choice.finish_reason) {
         handleFinishReason(choice.finish_reason, chunk, state);
+    }
+}
+function prepareBlock(state, next) {
+    if (next === "tool_use") {
+        if (state.currentBlockType !== "tool_use" && state.blockStartSent && !state.blockStopSent) {
+            closeCurrentBlock(state);
+        }
+        return;
+    }
+    if (state.currentBlockType === next && state.blockStartSent)
+        return;
+    if (state.blockStartSent && !state.blockStopSent) {
+        if (state.currentBlockType === "tool_use")
+            closeAllToolBlocks(state);
+        else
+            closeCurrentBlock(state);
     }
 }
 function handleText(delta, state) {

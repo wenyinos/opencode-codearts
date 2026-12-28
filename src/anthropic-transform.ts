@@ -698,37 +698,47 @@ function processChunk(chunk: OpenAIChatStreamChunk, state: StreamState): void {
 
   const delta = choice.delta as Record<string, unknown>
 
-  // Detect block type (priority: tool > text > reasoning)
   type ToolCallDelta = { index: number; id?: string; function?: { name?: string; arguments?: string } }
   const toolCalls = delta.tool_calls as ToolCallDelta[] | undefined
   const hasToolCalls = toolCalls && toolCalls.length > 0
   const hasText = delta.content != null && delta.content !== ""
   const reasoning = extractReasoning(delta)
 
+  // A single OpenAI delta may carry several content types at once. Process
+  // all of them in a deterministic order (thinking → text → tool), closing
+  // and switching Anthropic blocks before each type. The old mutually
+  // exclusive priority chain silently dropped text/reasoning whenever tool
+  // calls shared the same delta.
+  if (reasoning) {
+    prepareBlock(state, "thinking")
+    handleThinking(reasoning, state)
+  }
+  if (hasText) {
+    prepareBlock(state, "text")
+    handleText(delta, state)
+  }
   if (hasToolCalls) {
     const isNew = state.currentBlockType !== "tool_use" || !!(toolCalls![0]?.function?.name)
-    if (isNew && state.blockStartSent && !state.blockStopSent) {
-      if (state.currentBlockType !== "tool_use") closeCurrentBlock(state)
-    }
+    if (isNew) prepareBlock(state, "tool_use")
     handleToolCalls(toolCalls!, state)
-  } else if (hasText) {
-    const isNew = state.currentBlockType !== "text" || !state.blockStartSent
-    if (isNew && state.blockStartSent && !state.blockStopSent) {
-      if (state.currentBlockType === "tool_use") closeAllToolBlocks(state)
-      else closeCurrentBlock(state)
-    }
-    handleText(delta, state)
-  } else if (reasoning) {
-    const isNew = state.currentBlockType !== "thinking" || !state.blockStartSent
-    if (isNew && state.blockStartSent && !state.blockStopSent) {
-      if (state.currentBlockType === "tool_use") closeAllToolBlocks(state)
-      else closeCurrentBlock(state)
-    }
-    handleThinking(reasoning, state)
   }
 
   if (choice.finish_reason) {
     handleFinishReason(choice.finish_reason, chunk, state)
+  }
+}
+
+function prepareBlock(state: StreamState, next: StreamState["currentBlockType"]): void {
+  if (next === "tool_use") {
+    if (state.currentBlockType !== "tool_use" && state.blockStartSent && !state.blockStopSent) {
+      closeCurrentBlock(state)
+    }
+    return
+  }
+  if (state.currentBlockType === next && state.blockStartSent) return
+  if (state.blockStartSent && !state.blockStopSent) {
+    if (state.currentBlockType === "tool_use") closeAllToolBlocks(state)
+    else closeCurrentBlock(state)
   }
 }
 

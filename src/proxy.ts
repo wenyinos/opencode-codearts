@@ -898,6 +898,9 @@ export class CodeArtsProxy {
       if (transportEncryptEffective(this.env)) {
         encryptedKey = await this.transportKeyFor(lease.account.id, lease.account.credentials)
       }
+      if (!res.headersSent) {
+        res.setHeader("x-codearts-transport", encryptedKey === null ? "plaintext" : "sm4-gcm")
+      }
 
       let upstream: Response
       try {
@@ -905,27 +908,26 @@ export class CodeArtsProxy {
       } catch (err) {
         if (clientGone.signal.aborted) return
         if (encryptedKey) {
-          log.warn("encrypted request failed; retrying plaintext", {
+          // Ambiguous failure: the encrypted request may have reached upstream.
+          // Do not replay it as plaintext; that could execute the generation twice.
+          log.warn("encrypted request failed; not retrying plaintext to avoid duplicate generation", {
             error: err instanceof Error ? err.message : String(err),
           })
           this.transportKeys.delete(lease.account.id)
           encryptedKey = null
-          try {
-            upstream = await send(lease.account.credentials, null)
-          } catch (retryErr) {
-            if (!res.headersSent) {
-              const hint = describeNetworkError(retryErr, target)
-              this.json(res, 502, {
-                error: {
-                  message:
-                    hint ??
-                    `CodeArts upstream request failed: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`,
-                  type: "upstream_error",
-                },
-              })
-            }
-            return
+          if (!res.headersSent) {
+            res.setHeader("x-codearts-transport", "plaintext-fallback")
+            const hint = describeNetworkError(err, target)
+            this.json(res, 502, {
+              error: {
+                message:
+                  hint ??
+                  `CodeArts encrypted request failed: ${err instanceof Error ? err.message : String(err)}`,
+                type: "upstream_error",
+              },
+            })
           }
+          return
         } else {
           if (!res.headersSent) {
             const hint = describeNetworkError(err, target)
@@ -944,17 +946,18 @@ export class CodeArtsProxy {
 
       if (encryptedKey && !upstream.ok) {
         const text = await upstream.text()
-        const rejected =
-          upstream.status === 400 ||
-          upstream.status === 404 ||
-          upstream.status === 405 ||
-          upstream.status === 415
-        if (text.includes("ENCRYPT_KEY_EXPIRED") || rejected) {
+        // Only explicit encryption errors use the plaintext fallback. Generic
+        // 400/404/405/415 responses can be ordinary parameter/model errors and
+        // must be surfaced unchanged rather than replayed as plaintext.
+        const rejected = /ENCRYPT_[A-Z0-9_]+/.test(text)
+          || /encrypt(?:ion)?[^\n]{0,100}(?:not supported|unsupported|disabled|required)/i.test(text)
+        if (rejected) {
           log.warn("encrypted request rejected; retrying plaintext", {
             status: upstream.status,
           })
           this.transportKeys.delete(lease.account.id)
           encryptedKey = null
+          res.setHeader("x-codearts-transport", "plaintext-fallback")
           upstream = await send(lease.account.credentials, null)
         } else {
           upstream = new Response(text, {

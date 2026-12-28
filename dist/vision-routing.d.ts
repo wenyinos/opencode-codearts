@@ -11,11 +11,21 @@ export interface ImageRoutingResult {
 export declare function visionModelId(env?: NodeJS.ProcessEnv): string;
 /** True when the model is known and declares image input. */
 export declare function modelSupportsImages(model: string, models?: Record<string, ModelInfo>): boolean;
-/** Does one message carry an image part? */
+/** Does one message carry an image part (including nested tool_result images)? */
 export declare function messageHasImage(message: unknown): boolean;
 export declare function anyMessageHasImage(messages: unknown): boolean;
-/** Does the newest user message carry an image? */
-export declare function newestUserMessageHasImage(messages: unknown): boolean;
+/**
+ * Does the current turn carry an image?
+ *
+ * A turn ends at the previous assistant message. Everything after it can be
+ * `user` or `tool` (Anthropic `tool_result` screenshots are converted to
+ * `role: "tool"`). Looking only at the newest `user` message would skip a
+ * screenshot returned by the latest tool call and mistakenly treat it as
+ * historical, stripping the image instead of routing to a vision model.
+ */
+export declare function newestTurnHasImage(messages: unknown): boolean;
+/** Backwards-compatible alias: the check is now turn-aware (includes tool results). */
+export declare const newestUserMessageHasImage: typeof newestTurnHasImage;
 /** Replace image parts with a text placeholder, keeping every other part. */
 export declare function stripImages(messages: unknown): unknown[];
 /**

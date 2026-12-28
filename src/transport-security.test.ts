@@ -127,6 +127,21 @@ describe("transport security", () => {
     expect(await decrypted.text()).toBe('data: {"id":"a"}\n\ndata: [DONE]\n\n')
   })
 
+  it("decrypts CRLF-separated encrypted SSE frames", async () => {
+    const key = sessionKey()
+    const first = encryptedFrame(key, 'data: {"id":"crlf-1"}', 0)
+    const second = encryptedFrame(key, 'data: {"id":"crlf-2"}', 1)
+    const decrypted = decryptResponseStream(new Response(`${first}\r\n\r\n${second}\r\n\r\n`, {
+      status: 200,
+      headers: {
+        "content-type": "text/event-stream",
+        "x-encrypt-algo": "sm4-gcm",
+        "x-encrypt-key-id": key.keyId,
+      },
+    }), key)
+    expect(await decrypted.text()).toBe('data: {"id":"crlf-1"}\n\ndata: {"id":"crlf-2"}\n\n')
+  })
+
   it("leaves a plaintext response untouched", async () => {
     const response = new Response("data: [DONE]\n\n", {
       status: 200,

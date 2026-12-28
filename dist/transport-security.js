@@ -23,6 +23,23 @@ const KEY_REFRESH_MARGIN_MS = 5 * 60_000;
 const DEFAULT_KEY_TTL_MS = 60 * 60_000;
 const KEY_EXCHANGE_TIMEOUT_MS = 30_000;
 const SSE_SEPARATOR = "\n\n";
+const SSE_BOUNDARIES = [
+    { text: "\r\n\r\n", length: 4 },
+    { text: "\n\n", length: 2 },
+    { text: "\r\r", length: 2 },
+];
+/** Find the earliest legal SSE frame boundary (CRLF, LF or CR). */
+function nextSseBoundary(buffer) {
+    let best;
+    for (const boundary of SSE_BOUNDARIES) {
+        const index = buffer.indexOf(boundary.text);
+        if (index === -1)
+            continue;
+        if (best === undefined || index < best.index)
+            best = { index, length: boundary.length };
+    }
+    return best;
+}
 /** Opt-in switch; plaintext remains the default. */
 export function transportEncryptEnabled(env = process.env) {
     const raw = env.CODEARTS_TRANSPORT_ENCRYPT;
@@ -142,15 +159,15 @@ export function decryptResponseStream(response, key) {
     let index = 0;
     const emit = (text) => encoder.encode(`${text}${SSE_SEPARATOR}`);
     const drain = (controller) => {
-        let separator = buffer.indexOf(SSE_SEPARATOR);
-        while (separator !== -1) {
-            const frame = buffer.slice(0, separator).trim();
-            buffer = buffer.slice(separator + SSE_SEPARATOR.length);
+        let separator = nextSseBoundary(buffer);
+        while (separator !== undefined) {
+            const frame = buffer.slice(0, separator.index).trim();
+            buffer = buffer.slice(separator.index + separator.length);
             if (frame) {
                 controller.enqueue(emit(decryptFrame(frame, key, index)));
                 index++;
             }
-            separator = buffer.indexOf(SSE_SEPARATOR);
+            separator = nextSseBoundary(buffer);
         }
     };
     const stream = new ReadableStream({

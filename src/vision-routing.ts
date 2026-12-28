@@ -37,36 +37,65 @@ export function modelSupportsImages(
   return models[model]?.modalities?.input?.includes("image") === true
 }
 
+function contentHasImage(content: unknown): boolean {
+  if (Array.isArray(content)) {
+    return content.some(block => {
+      if (!block || typeof block !== "object") return false
+      const record = block as Record<string, unknown>
+      return isImageBlock(block)
+        || (record.type === "tool_result" && contentHasImage(record.content))
+    })
+  }
+  return isImageBlock(content)
+}
+
 function isImageBlock(block: unknown): boolean {
   if (!block || typeof block !== "object") return false
   const type = (block as Record<string, unknown>).type
   return type === "image_url" || type === "image" || type === "input_image"
 }
 
-/** Does one message carry an image part? */
+/** Does one message carry an image part (including nested tool_result images)? */
 export function messageHasImage(message: unknown): boolean {
   if (!message || typeof message !== "object") return false
-  const content = (message as Record<string, unknown>).content
-  if (Array.isArray(content)) return content.some(isImageBlock)
-  // Some clients put a single image object straight into `content`.
-  return isImageBlock(content)
+  return contentHasImage((message as Record<string, unknown>).content)
 }
 
 export function anyMessageHasImage(messages: unknown): boolean {
   return Array.isArray(messages) && messages.some(messageHasImage)
 }
 
-/** Does the newest user message carry an image? */
-export function newestUserMessageHasImage(messages: unknown): boolean {
+/**
+ * Does the current turn carry an image?
+ *
+ * A turn ends at the previous assistant message. Everything after it can be
+ * `user` or `tool` (Anthropic `tool_result` screenshots are converted to
+ * `role: "tool"`). Looking only at the newest `user` message would skip a
+ * screenshot returned by the latest tool call and mistakenly treat it as
+ * historical, stripping the image instead of routing to a vision model.
+ */
+export function newestTurnHasImage(messages: unknown): boolean {
   if (!Array.isArray(messages)) return false
+  let start = 0
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]
     if (!message || typeof message !== "object") continue
-    if ((message as Record<string, unknown>).role !== "user") continue
-    return messageHasImage(message)
+    if ((message as Record<string, unknown>).role === "assistant") {
+      start = i + 1
+      break
+    }
+  }
+  for (let i = start; i < messages.length; i++) {
+    const message = messages[i]
+    if (!message || typeof message !== "object") continue
+    const role = (message as Record<string, unknown>).role
+    if ((role === "user" || role === "tool") && messageHasImage(message)) return true
   }
   return false
 }
+
+/** Backwards-compatible alias: the check is now turn-aware (includes tool results). */
+export const newestUserMessageHasImage = newestTurnHasImage
 
 /** Replace image parts with a text placeholder, keeping every other part. */
 export function stripImages(messages: unknown): unknown[] {
@@ -103,7 +132,7 @@ export function applyVisionRouting(
   const messages = body.messages
   if (!anyMessageHasImage(messages)) return null
 
-  if (newestUserMessageHasImage(messages)) {
+  if (newestTurnHasImage(messages)) {
     const vision = visionModelId(env)
     if (vision === model || !models[vision]) {
       log.warn(`text-only model ${model} received an image and no vision model is available`)

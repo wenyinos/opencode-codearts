@@ -16,6 +16,16 @@ describe("vision routing primitives", () => {
     expect(messageHasImage({ role: "user", content: "plain" })).toBe(false)
   })
 
+  it("finds images in the current turn, including the latest tool_result", () => {
+    const messages = [
+      { role: "user", content: [image] },
+      { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "shot", input: {} }] },
+      { role: "tool", content: [{ type: "tool_result", tool_use_id: "t1", content: [image] }] },
+    ]
+    expect(newestUserMessageHasImage(messages)).toBe(true)
+    expect(newestUserMessageHasImage([{ role: "user", content: [image] }])).toBe(true)
+  })
+
   it("finds images only in the newest user message for the reroute check", () => {
     const messages = [
       { role: "user", content: [image] },

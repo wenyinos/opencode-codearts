@@ -348,6 +348,28 @@ describe("openaiChatStreamToAnthropic", () => {
     expect(out).toContain("message_stop")
   })
 
+  it("keeps reasoning, text and tool calls from one mixed delta", async () => {
+    const encoder = new TextEncoder()
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(chunk({
+          reasoning_content: "think",
+          content: "answer",
+          tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "read", arguments: '{"path":"a"}' } }],
+        })))
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"))
+        controller.close()
+      },
+    })
+    const out = await drain(openaiChatStreamToAnthropic(body, "m"))
+    expect(out).toContain('"thinking":"think"')
+    expect(out).toContain('"text":"answer"')
+    expect(out).toContain('"type":"tool_use"')
+    expect(out).toContain('"partial_json"')
+    expect(out).toContain('path')
+    expect(out).toContain('a')
+  })
+
   it("pings the idle watchdog on every upstream chunk", async () => {
     const encoder = new TextEncoder()
     const body = new ReadableStream<Uint8Array>({
