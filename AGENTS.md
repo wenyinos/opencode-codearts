@@ -14,7 +14,7 @@
 - **所有请求直连华为云**，不使用系统代理或第三方转发。
 - opencode 自己的后台 service 与本代理是两件事：可以独立停用 opencode daemon，同时保留本代理的 systemd 服务。
 
-当前版本：`1.3.5`。最近一次发布：`v1.3.5`。
+当前版本：`1.3.6`。最近一次发布：`v1.3.6`。
 
 ## 2. 技术栈与硬约束
 
@@ -63,7 +63,7 @@
 ```bash
 npm install
 npm run typecheck     # tsc --noEmit
-npm test              # Vitest，当前 153 项
+npm test              # Vitest，当前 156 项
 npm run build         # 更新 dist/
 npm run start:proxy   # 直接启动代理
 npm start             # 可选 supervisor
@@ -260,7 +260,7 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 ## 13. 测试与实测要求
 
-当前为 **153 项 Vitest 测试，20 个测试文件**。
+当前为 **156 项 Vitest 测试，20 个测试文件**。
 
 除单元测试外，涉及客户端兼容时至少做以下实测：
 
@@ -283,7 +283,10 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
   `PLUGIN_VERSION` 在进程启动时读取 `package.json`，不会热更新；只用 `npm run build`
   而不重启，页面仍会显示旧版本。
 - 重发同一版本只在用户明确要求时进行；不要擅自 force push 或移动 tag。
-- 当前 `v1.3.5`：同步 CodeArts CLI `26.12.8.5` 的 `x-ot-client-version` /
+- 当前 `v1.3.6`：修复 Anthropic 混合 delta 丢失 reasoning/text、视觉回落忽略最新
+  `tool_result` 截图、加密 SSE 仅识别 LF 分帧；SM4 明文回退收紧为仅明确 `ENCRYPT_*`
+  错误，网络异常不再重放，并暴露降级状态。测试 156 项 / 20 文件。
+- `v1.3.5`：同步 CodeArts CLI `26.12.8.5` 的 `x-ot-client-version` /
   `plugin-version` / `user-agent`；实测聊天协议、签名、密钥交换与 SM4-GCM 端点均无变化
   （新增的 `/v1/identity/tickets` 属 CLI 内部 OAuth 身份模块）。上游 `/v1/model/builtin`
   新增 `glm-5.4`（`model_mode: ultimate`、支持图片、1,048,576 上下文、65,536 输出、
@@ -352,7 +355,7 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 ## 16. 完成定义（DoD）
 
-- 回归测试覆盖问题，153 项或更新后的全部测试通过。
+- 回归测试覆盖问题，156 项或更新后的全部测试通过。
 - 网页控制台 `/dashboard` 的版本号与 `package.json` 一致（重启服务后验证）。
 - typecheck/build 通过，`dist/` 同步。
 - 文档、测试计数、故障排查说明同步。

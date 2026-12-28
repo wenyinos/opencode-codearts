@@ -518,8 +518,10 @@ CLI 26.12.8.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM
    头为 `x-encrypt-algo` / `key-id` / `iv` / `tag` / `ts`；签名只覆盖基础头（与 CLI 一致）。
 3. 响应带 `x-encrypt-algo: sm4-gcm` 时按帧解密，帧格式 `base64(iv):base64(tag):base64(ciphertext)`，
    AAD 为 `keyId|帧序号`。
-4. 密钥缓存到到期前 5 分钟；协商失败、加密请求被拒或 `ENCRYPT_KEY_EXPIRED` 时
-   自动回退明文重试，不影响可用性。
+4. 密钥缓存到到期前 5 分钟。仅密钥协商失败或上游明确返回 `ENCRYPT_*` 加密错误时
+   回退签名明文；普通 400/404/405/415 与不确定的网络异常不再盲目重放，避免同一生成
+   请求重复执行、重复扣费。降级时返回 `x-codearts-transport: plaintext-fallback` 并记录日志。
+   加密 SSE 同时支持 CRLF / LF / CR 帧边界。
 
 实现依赖 `sm-crypto-v2`（纯 JS，Node 自带 OpenSSL 不含 SM4）。Anthropic 路径暂保持明文。
 
@@ -582,6 +584,10 @@ CLI 26.12.8.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM
 
 ## 版本记录
 
+- **1.3.6**：2026-12-28 修复协议边界：Anthropic 流式同一 delta 同时含 reasoning/content/
+  tool_calls 时按 thinking → text → tool 顺序完整输出；视觉回落把最新 `tool_result` 截图
+  视为当前 turn；加密 SSE 支持 CRLF / LF / CR 分帧；SM4 仅在明确 `ENCRYPT_*` 错误时回退，
+  网络异常不再重发明文。测试 156 项 / 20 文件。
 - **1.3.5**：2026-12-27 同步 CodeArts CLI `26.12.8.5`（`x-ot-client-version` /
   `plugin-version` / `user-agent`）；实测聊天协议、签名、密钥交换与 SM4-GCM 端点均无变化
   （新增的 `/v1/identity/tickets` 属 CLI 内部 OAuth 身份模块，与代理无关）。上游
@@ -656,6 +662,10 @@ Anthropic (`/anthropic/v1/messages`) APIs on `127.0.0.1:17228` (override with
 and pins `NO_PROXY=*` when a proxy environment is present.
 
 `GET /usage` now includes `remaining` and `display_remaining` for each credit bucket.
+1.3.6 fixes protocol edges: mixed Anthropic deltas keep reasoning/text/tool calls in order;
+the newest `tool_result` screenshot counts as the current turn; encrypted SSE accepts CRLF,
+LF and CR frame boundaries; SM4 plaintext fallback is limited to explicit `ENCRYPT_*` errors
+instead of replaying ambiguous network failures.
 1.3.5 aligns the client headers with CodeArts CLI 26.12.8.5 and syncs the static snapshot to
 10 models, adding `glm-5.4` (`model_mode: ultimate`, image input, 1,048,576 context, 65,536
 output, 0.8x credit ratio); the chat protocol, signing and SM4-GCM endpoints are unchanged.

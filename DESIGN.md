@@ -150,10 +150,11 @@ CLI 26.12.8.5 相对 26.12.5 未改聊天协议头集合与端点（新增的 `/
 3. **响应解密**：`X-Encrypt-Algo: sm4-gcm` 时按 SSE 帧解密，帧格式
    `base64(iv):base64(tag):base64(ciphertext)`，AAD = `keyId|帧序号`；解密后重新以
    `\n\n` 分帧交给现有 SSE 处理逻辑。
-4. **回退**：密钥协商失败、加密请求网络错误、400/404/405/415 或
-   `ENCRYPT_KEY_EXPIRED` → 清缓存并回退明文重试，不影响可用性。密钥缓存到到期前
-   5 分钟；相同密文重复发送会触发 `ENCRYPT_REPLAY_DETECTED`，因此每次请求都生成新
-   iv/timestamp。
+4. **回退**：仅密钥协商失败或上游明确返回 `ENCRYPT_*` 加密错误时清缓存并回退签名明文；
+   普通 400/404/405/415 与不确定的网络异常不盲目重放，避免重复生成/扣费。降级时记录日志
+   并返回 `x-codearts-transport: plaintext-fallback`。密钥缓存到到期前 5 分钟；相同密文
+   重复发送会触发 `ENCRYPT_REPLAY_DETECTED`，因此每次请求都生成新 iv/timestamp。
+   加密 SSE 按 CRLF / LF / CR 三种 SSE 帧边界分帧。
 5. **依赖**：Node/OpenSSL 不含 SM4，使用 `sm-crypto-v2`（纯 JS，API 与 CLI 一致）。
    Anthropic 路径暂保持明文。
 
@@ -265,7 +266,10 @@ CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041
 - 响应：OpenAI `message` / `tool_calls` / `reasoning_content` → Anthropic
   `content` blocks（text / thinking / tool_use）。
 - 流：OpenAI SSE → Anthropic `message_start`、`content_block_*`、`message_delta`、
-  `message_stop`；错误转为 Anthropic `error` 事件。
+  `message_stop`；错误转为 Anthropic `error` 事件。同一 delta 同时含 reasoning/content/
+  tool_calls 时按 thinking → text → tool 顺序输出全部 block，不能只保留工具调用。
+- 视觉回落把最新 `tool_result`（Anthropic 转成 `role: "tool"`）图片视为当前 turn，
+  只有落在最新 assistant 之前的历史图片才替换为占位符。
 - **兼容 CodeArts 的紧凑 SSE**：上游写 `data:{...}`（冒号后无空格），解析器同时接受
   `data:` 与 `data: `，`[DONE]` 同理。
 - Claude 模型名映射：请求里的模型若本身是 CodeArts 模型 id 就直接用；否则用
@@ -364,7 +368,7 @@ src/
 ├── proxy-cli.ts          独立运行代理（npm run start:proxy）
 ├── daemon.ts             supervisor（npm start）
 ├── print-provider.ts     输出 opencode provider 配置
-└── *.test.ts             vitest（153 项）
+└── *.test.ts             vitest（156 项）
 scripts/
 ├── opencode-codearts.service
 ├── com.opencode-codearts.proxy.plist
@@ -403,7 +407,7 @@ scripts/
 
 ## 十二、测试
 
-`npm test`（vitest，153 项）：
+`npm test`（vitest，156 项）：
 
 - 签名：SHA-256/HMAC 已知向量、canonical request 布局、固定时间戳的确定性、security token。
 - 凭据：env 组合、掩码、zsh/bash/fish/sh 的 profile 顺序与 `set -gx` 解析。
