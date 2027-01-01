@@ -120,6 +120,129 @@ function contentFilterResponse(message) {
         },
     };
 }
+/** Normalize a CodeArts 200 business-error record (`error_code`/`error_msg`). */
+function businessErrorFromRecord(value, model) {
+    if (!value)
+        return null;
+    const rawCode = typeof value.error_code === "string" ? value.error_code.trim() : "";
+    if (rawCode === "" || rawCode === "0")
+        return null;
+    const detail = typeof value.error_msg === "string" ? value.error_msg.trim() : "";
+    if (CONTENT_FILTER_PATTERN.test(rawCode)) {
+        return {
+            status: 400,
+            code: "codearts_content_filtered",
+            type: "invalid_request_error",
+            message: `CodeArts 内容审核拒绝：${detail || "content filtered"}`,
+        };
+    }
+    if (rawCode === "ModelArts.81001" && /(?:Prompt length exceeds|maximum input length)/i.test(detail)) {
+        return {
+            status: 400,
+            code: "prompt_too_long",
+            type: "invalid_request_error",
+            message: `Prompt is too long: ${detail}${model === undefined ? "" : `\n\n${contextLimitHint(model)}`}`,
+        };
+    }
+    if (isContextLimit(detail)) {
+        return {
+            status: 400,
+            code: "prompt_too_long",
+            type: "invalid_request_error",
+            message: `Prompt is too long: ${detail}${model === undefined ? "" : `\n\n${contextLimitHint(model)}`}`,
+        };
+    }
+    if (isUpstreamRateLimit(detail || rawCode)) {
+        return {
+            status: 429,
+            code: "codearts_upstream_rate_limit",
+            type: "rate_limit_error",
+            message: `CodeArts 上游限流，请稍后重试。${detail || rawCode}`,
+        };
+    }
+    return {
+        status: 400,
+        code: rawCode,
+        type: "invalid_request_error",
+        message: `CodeArts 上游业务错误：${detail || rawCode}`,
+    };
+}
+function businessErrorPayload(error) {
+    return { error: { message: error.message, type: error.type, code: error.code } };
+}
+/** Find a 200 business error in either a JSON body or an SSE text body. */
+function businessErrorFromText(text, model) {
+    const candidates = [];
+    try {
+        candidates.push(text);
+    }
+    catch {
+        /* not a single JSON document */
+    }
+    for (const line of text.split(/\r?\n/)) {
+        if (!line.startsWith("data:"))
+            continue;
+        const payload = line.slice(5).trimStart();
+        if (payload !== "" && payload !== "[DONE]")
+            candidates.push(payload);
+    }
+    for (const candidate of candidates) {
+        try {
+            const parsed = JSON.parse(candidate);
+            if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+                const error = businessErrorFromRecord(parsed, model);
+                if (error)
+                    return error;
+            }
+        }
+        catch {
+            /* try the next candidate */
+        }
+    }
+    return null;
+}
+function bodyWantsStream(body) {
+    try {
+        const parsed = JSON.parse(new TextDecoder().decode(body));
+        return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+            ? parsed.stream === true
+            : false;
+    }
+    catch {
+        return false;
+    }
+}
+/** Convert a successful CodeArts SSE body into an OpenAI non-stream response. */
+function chatCompletionFromSseText(text) {
+    let result = null;
+    for (const line of text.split(/\r?\n/)) {
+        if (!line.startsWith("data:"))
+            continue;
+        const payload = line.slice(5).trimStart();
+        if (payload === "" || payload === "[DONE]")
+            continue;
+        try {
+            const parsed = JSON.parse(payload);
+            if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+                continue;
+            const record = parsed;
+            const choices = record.choices;
+            if (!Array.isArray(choices) || choices.length === 0)
+                continue;
+            const choice = choices[0];
+            if (choice.message !== undefined)
+                result = record;
+            else if (result === null && choice.delta !== undefined) {
+                // A stream-only server answer: expose a best-effort non-stream shape.
+                result = { ...record, choices: [{ ...choice, message: { role: "assistant", content: "" } }] };
+            }
+        }
+        catch {
+            /* ignore malformed frames */
+        }
+    }
+    return result;
+}
 /** A readable hint with the model's declared context window. */
 function contextLimitHint(model) {
     const info = (loadPersistedModels() ?? CATALOG)[model];
@@ -962,6 +1085,12 @@ export class CodeArtsProxy {
             if (!contentType.includes("text/event-stream")) {
                 try {
                     const text = await upstream.text();
+                    const business = businessErrorFromText(text, model);
+                    if (business) {
+                        log.warn("upstream business error in non-stream response", { model, code: business.code });
+                        this.json(res, business.status, businessErrorPayload(business));
+                        return;
+                    }
                     const filtered = contentFilterMessageFromText(text);
                     if (filtered) {
                         log.warn("upstream content filter rejected the request", { model });
@@ -984,6 +1113,31 @@ export class CodeArtsProxy {
                 }
                 return;
             }
+            // CodeArts may return an SSE body for a non-stream request. Convert a
+            // successful final record to JSON and surface 200 business errors as
+            // real HTTP errors before any stream framing is sent.
+            if (!bodyWantsStream(body)) {
+                const text = await upstream.text();
+                const business = businessErrorFromText(text, model);
+                if (business) {
+                    log.warn("upstream business error in non-stream response", { model, code: business.code });
+                    this.json(res, business.status, businessErrorPayload(business));
+                    return;
+                }
+                const completion = chatCompletionFromSseText(text);
+                if (completion !== null) {
+                    this.json(res, 200, completion);
+                    return;
+                }
+                this.json(res, 502, {
+                    error: {
+                        message: "CodeArts returned an unexpected non-stream response",
+                        type: "upstream_error",
+                        code: "codearts_invalid_response",
+                    },
+                });
+                return;
+            }
             res.statusCode = upstream.status;
             this.copyResponseHeaders(res, upstream);
             res.flushHeaders();
@@ -995,6 +1149,7 @@ export class CodeArtsProxy {
                 fallback: false,
                 sawFinish: false,
                 contentFiltered: false,
+                businessError: false,
             };
             const shouldFallback = () => !state.fallback &&
                 !state.content.trim() &&
@@ -1052,8 +1207,16 @@ export class CodeArtsProxy {
                     await write(`${line}\n`);
                     return;
                 }
-                if (state.contentFiltered)
+                if (state.contentFiltered || state.businessError)
                     return;
+                const business = businessErrorFromRecord(json, model);
+                if (business) {
+                    log.warn("upstream business error in stream", { model, code: business.code });
+                    state.businessError = true;
+                    state.sawFinish = true;
+                    await write(`data: ${JSON.stringify(businessErrorPayload(business))}\n\n`);
+                    return;
+                }
                 const filtered = contentFilterMessage(json);
                 if (filtered) {
                     log.warn("upstream content filter rejected the stream", { model });

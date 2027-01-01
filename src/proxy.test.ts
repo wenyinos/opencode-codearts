@@ -620,6 +620,85 @@ describe("CodeArtsProxy", () => {
     expect(text).not.toContain("81011")
   })
 
+  it("converts a successful SSE body into JSON for non-stream requests", async () => {
+    const upstream = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" })
+      res.end(
+        'data: {"id":"c1","object":"chat.completion","model":"deepseek-v4.1-flash-1017","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}\n\n',
+      )
+    })
+    const upstreamPort = await listen(upstream)
+    closers.push(() => closeServer(upstream))
+
+    const proxy = await startProxy({
+      env: ENV,
+      upstreamBase: `http://127.0.0.1:${upstreamPort}/api/v2`,
+    })
+    const response = await fetch(`${baseOf(proxy)}/api/v2/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "deepseek-v4.1-flash-1017", messages: [], stream: false }),
+    })
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-type")).toContain("application/json")
+    const body = (await response.json()) as { choices: Array<{ message: { content: string } }> }
+    expect(body.choices[0]?.message.content).toBe("ok")
+  })
+
+  it("normalizes a 200 SSE prompt-length business error for non-stream requests", async () => {
+    const upstream = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" })
+      res.end(
+        'data: {"text":"[DONE]","error_code":"ModelArts.81001","error_msg":"Prompt length exceeds: the prompt length 1055978 must less than the maximum input length 1044480"}\n\n' +
+          'data: {"text":"[DONE]","error_code":"ModelArts.81001","error_msg":"Prompt length exceeds: the prompt length 1055978 must less than the maximum input length 1044480","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
+      )
+    })
+    const upstreamPort = await listen(upstream)
+    closers.push(() => closeServer(upstream))
+
+    const proxy = await startProxy({
+      env: ENV,
+      upstreamBase: `http://127.0.0.1:${upstreamPort}/api/v2`,
+    })
+    const response = await fetch(`${baseOf(proxy)}/api/v2/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "deepseek-v4.1-flash-1017", messages: [], stream: false }),
+    })
+    expect(response.status).toBe(400)
+    const body = (await response.json()) as { error: { code: string; message: string } }
+    expect(body.error.code).toBe("prompt_too_long")
+    expect(body.error.message).toContain("1055978")
+    expect(body.error.message).toContain("1044480")
+    expect(body.error.message).not.toContain("Failed to process")
+  })
+
+  it("normalizes a 200 SSE prompt-length business error for streaming requests", async () => {
+    const upstream = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" })
+      res.end(
+        'data: {"text":"[DONE]","error_code":"ModelArts.81001","error_msg":"Prompt length exceeds: the prompt length 1055978 must less than the maximum input length 1044480"}\n\n',
+      )
+    })
+    const upstreamPort = await listen(upstream)
+    closers.push(() => closeServer(upstream))
+
+    const proxy = await startProxy({
+      env: ENV,
+      upstreamBase: `http://127.0.0.1:${upstreamPort}/api/v2`,
+    })
+    const response = await fetch(`${baseOf(proxy)}/api/v2/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify({ model: "deepseek-v4.1-flash-1017", messages: [], stream: true }),
+    })
+    expect(response.status).toBe(200)
+    const text = await response.text()
+    expect(text).toContain('"prompt_too_long"')
+    expect(text).toContain("1055978")
+    expect(text).not.toContain("ModelArts.81001")
+  })
+
   it("serves non-streaming Anthropic Messages requests", async () => {
     const captured: Array<Record<string, unknown>> = []
     const upstream = http.createServer(async (req, res) => {

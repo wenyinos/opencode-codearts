@@ -281,6 +281,11 @@ CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041
   `rate_limit_error`）。
 - 上下文超长（context length / too many tokens / OverLimit…）→ 原状态码 +
   `codearts_context_limit`，消息附上该模型的 context 窗口。
+- HTTP 200 JSON/SSE 中的 CodeArts 业务错误 `{text,error_code,error_msg}` 不再当成功透传：
+  `ModelArts.81001` 的 `Prompt length exceeds` 归一为 400 `prompt_too_long`，消息附模型
+  上下文上限（ZCode 可据此触发压缩重试）；流式响应发出独立 OpenAI `error` SSE 事件。
+- 非流式请求收到 SSE 响应时解析最终 `message` 并转换为标准 Chat Completions JSON；
+  无法解析时返回 502 `codearts_invalid_response`。
 - `InferHub.ModelArts.81011.403`（`content filtered`）→ 400 `codearts_content_filtered`；
   流式响应发出 OpenAI `error` SSE 事件，并保留上游 `error_msg`。不按限流处理，不切换账号。
 - 其他上游错误保留状态码与正文；网络错误返回 502。
@@ -368,7 +373,7 @@ src/
 ├── proxy-cli.ts          独立运行代理（npm run start:proxy）
 ├── daemon.ts             supervisor（npm start）
 ├── print-provider.ts     输出 opencode provider 配置
-└── *.test.ts             vitest（156 项）
+└── *.test.ts             vitest（159 项）
 scripts/
 ├── opencode-codearts.service
 ├── com.opencode-codearts.proxy.plist
@@ -407,7 +412,7 @@ scripts/
 
 ## 十二、测试
 
-`npm test`（vitest，156 项）：
+`npm test`（vitest，159 项）：
 
 - 签名：SHA-256/HMAC 已知向量、canonical request 布局、固定时间戳的确定性、security token。
 - 凭据：env 组合、掩码、zsh/bash/fish/sh 的 profile 顺序与 `set -gx` 解析。

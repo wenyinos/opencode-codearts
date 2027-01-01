@@ -584,6 +584,11 @@ CLI 26.12.8.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM
 
 ## 版本记录
 
+- **1.3.7**：2027-01-01 修复上游 HTTP 200 业务错误被当作成功响应透传的问题：识别
+  CodeArts 在 JSON/SSE 中返回的 `{text,error_code,error_msg}`；`ModelArts.81001` 的
+  `Prompt length exceeds` 归一为 `400 prompt_too_long`（流式返回 OpenAI `error` 事件，
+  消息附模型上下文上限，ZCode 可据此触发压缩重试）；非流式请求收到 SSE 时转换为标准
+  Chat Completions JSON，无法解析返回 `502 codearts_invalid_response`。测试 159 项 / 20 文件。
 - **1.3.6**：2026-12-28 修复协议边界：Anthropic 流式同一 delta 同时含 reasoning/content/
   tool_calls 时按 thinking → text → tool 顺序完整输出；视觉回落把最新 `tool_result` 截图
   视为当前 turn；加密 SSE 支持 CRLF / LF / CR 分帧；SM4 仅在明确 `ENCRYPT_*` 错误时回退，
@@ -662,6 +667,10 @@ Anthropic (`/anthropic/v1/messages`) APIs on `127.0.0.1:17228` (override with
 and pins `NO_PROXY=*` when a proxy environment is present.
 
 `GET /usage` now includes `remaining` and `display_remaining` for each credit bucket.
+1.3.7 normalizes HTTP 200 CodeArts business errors (including SSE `error_code`/`error_msg`)
+instead of passing them through as success: `ModelArts.81001` prompt-length failures become
+`400 prompt_too_long` so clients can retry compaction, and non-stream requests that receive
+SSE are converted to Chat Completions JSON.
 1.3.6 fixes protocol edges: mixed Anthropic deltas keep reasoning/text/tool calls in order;
 the newest `tool_result` screenshot counts as the current turn; encrypted SSE accepts CRLF,
 LF and CR frame boundaries; SM4 plaintext fallback is limited to explicit `ENCRYPT_*` errors
