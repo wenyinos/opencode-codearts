@@ -1,4 +1,4 @@
-// Snapshot of GET /v1/model/builtin (2026-12-27). Keep every upstream field:
+// Snapshot of GET /v1/model/builtin (2027-01-02). Keep every upstream field:
 // the proxy persists and exposes this metadata, and /models returns it too.
 // Regenerate with: curl the signed endpoint and replace the array.
 
@@ -250,7 +250,9 @@ export const BUILTIN_MODELS: Array<Record<string, unknown>> = [
         "notice": {
           "zh_cn": "错峰时段折扣优惠，积分消耗速度从0.18x降至0.12x（每晚21:00-次日7:59）",
           "en_us": "Off-peak period discount: credit consumption rate reduced from 0.18x to 0.12x (every night from 21:00 to 07:59 next day)"
-        }
+        },
+        "windows": [],
+        "full_day": null
       },
       "default": {
         "timezone": "Asia/Shanghai",
@@ -260,7 +262,9 @@ export const BUILTIN_MODELS: Array<Record<string, unknown>> = [
         "notice": {
           "zh_cn": "错峰时段折扣优惠，积分消耗速度从0.18x降至0.12x（每晚21:00-次日7:59）",
           "en_us": "Off-peak period discount: credit consumption rate reduced from 0.18x to 0.12x (every night from 21:00 to 07:59 next day)"
-        }
+        },
+        "windows": [],
+        "full_day": null
       }
     },
     "intervals": [],
@@ -268,6 +272,95 @@ export const BUILTIN_MODELS: Array<Record<string, unknown>> = [
     "max_tokens": 65536,
     "context_window": 1048576,
     "model_mode": null
+  },
+  {
+    "model_id": "deepseek-v4.1-flash-1214",
+    "model_name": "DeepSeek-V4.1-Flash-1214",
+    "model_category": "文本生成",
+    "enable": true,
+    "display_enabled": true,
+    "model_desc": "【限时体验】更多自主，更少费力，长程复杂任务高效交付",
+    "model_sku": null,
+    "provider": "internal",
+    "channel_source": "codearts",
+    "credit": [
+      {
+        "input_from": 0,
+        "input_to": -1,
+        "output_from": 0,
+        "output_to": -1,
+        "ratio": "0.0486",
+        "input_price": "2",
+        "cache_price": "0.04",
+        "output_price": "8",
+        "status": "0",
+        "ratio_display": "0.18x",
+        "time_slot_id": "default",
+        "before_display_ratio": null
+      },
+      {
+        "input_from": 0,
+        "input_to": -1,
+        "output_from": 0,
+        "output_to": -1,
+        "ratio": "0.0486",
+        "input_price": "1",
+        "cache_price": "0.02",
+        "output_price": "4",
+        "status": "0",
+        "ratio_display": "0.09x",
+        "time_slot_id": "off_peak",
+        "before_display_ratio": "0.18x"
+      }
+    ],
+    "time_slots": {
+      "off_peak": {
+        "timezone": "Asia/Shanghai",
+        "schedule": null,
+        "duration": null,
+        "timeunit": "hour",
+        "notice": {
+          "zh_cn": "闲时积分5折：每日0-9点、12-14点、18-24点，周末及法定节假日全天（0.18x→0.09x）",
+          "en_us": "Off-peak 50% discount: 00:00-09:00 / 12:00-14:00 / 18:00-24:00 daily, plus weekends and public holidays."
+        },
+        "windows": [
+          {
+            "schedule": "0 0 0 * * *",
+            "duration": 9,
+            "timeunit": "hour"
+          },
+          {
+            "schedule": "0 0 12 * * *",
+            "duration": 2,
+            "timeunit": "hour"
+          },
+          {
+            "schedule": "0 0 18 * * *",
+            "duration": 6,
+            "timeunit": "hour"
+          }
+        ],
+        "full_day": {
+          "weekends": true,
+          "holiday_calendar": "cn",
+          "workday_override_policy": "suppress_off_peak"
+        }
+      },
+      "default": {
+        "timezone": "Asia/Shanghai",
+        "schedule": null,
+        "duration": null,
+        "timeunit": "hour",
+        "notice": null,
+        "windows": [],
+        "full_day": null
+      }
+    },
+    "intervals": [],
+    "supports_images": true,
+    "max_tokens": 65536,
+    "context_window": 1048576,
+    "model_mode": "ultimate"
   },
   {
     "model_id": "kimi-k3",
@@ -381,14 +474,18 @@ export const BUILTIN_MODELS: Array<Record<string, unknown>> = [
         "schedule": "0 0 21 * * *",
         "duration": 11,
         "timeunit": "hour",
-        "notice": null
+        "notice": null,
+        "windows": [],
+        "full_day": null
       },
       "default": {
         "timezone": "Asia/Shanghai",
         "schedule": null,
         "duration": null,
         "timeunit": "hour",
-        "notice": null
+        "notice": null,
+        "windows": [],
+        "full_day": null
       }
     },
     "intervals": [],

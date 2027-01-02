@@ -227,7 +227,7 @@ claude
 
 ## 模型与上下文
 
-### 实际模型详情（2026-12-13 实测，2026-12-27 补充 glm-5.4）
+### 实际模型详情（2026-12-13 实测，2026-12-27 补充 glm-5.4，2027-01-02 补充 deepseek-v4.1-flash-1214）
 
 `/models` 和网页控制台显示的 `context` / `output` 是产品目录口径，不等于上游硬限制。
 下表用 AK/SK 直连 `/api/v2/chat/completions`（绕过代理的 `max_tokens` 截断）实测真实
@@ -242,6 +242,7 @@ claude
 | `glm-5.3-flash` | `glm-5.3-flash` | [ZhipuAI/GLM-5.3-Flash](https://modelscope.cn/models/ZhipuAI/GLM-5.3-Flash) | 320B（18B 激活） | FP8 E4M3 | ~1,048,576 | 131,072* |
 | `glm-5.2-sft-harmony` | `glm-5.2-harmony` | 无公开模型卡（华为内部增训） | — | — | 196,608 | 131,072* |
 | `deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash-1017` | [deepseek-ai/DeepSeek-V4.1-Flash-1017](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash-1017) | 763.2B | FP8 + INT8 + FP4 experts | 1,048,576 | 131,072* |
+| `deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash-1214` | [deepseek-ai/DeepSeek-V4.1-Flash-1214](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash-1214) | 约 510B（权重 552.6 GB） | FP8 + FP4 experts | 目录 1,048,576‡ | 65,536‡ |
 | `kimi-k3` | `kimi-k3` | [moonshotai/Kimi-K3](https://modelscope.cn/models/moonshotai/Kimi-K3) | 2.8T（104B 激活） | MXFP4 4-bit | 1,048,576† | 131,072* |
 | `kimi-k3.1-pro` | `kimi-k3.1-pro` | [moonshotai/Kimi-K3.1-Pro](https://modelscope.cn/models/moonshotai/Kimi-K3.1-Pro) | 2.8T（104B 激活） | MXFP4 4-bit | 1,048,576† | 131,072* |
 | `speed` | `deepseek-v4.1-flash-1017` | 无独立模型卡（路由别名） | — | — | 1,048,576 | 131,072* |
@@ -253,8 +254,10 @@ claude
 † Kimi 未做长上下文实测（输入 20 元/M、输出 100 元/M，成本过高），
 输入上限取自官方 `config.json` 的 1,048,576。
 
-‡ `glm-5.4` 未做独立长上下文实测；输入/输出取自上游目录，架构 `GlmLoopForConditionalGeneration`
-（`glm_loop`）、`MXFP8 E4M3` 与权重规模来自 ModelScope 模型卡 / `config.json`（2026-12-27 核对）。
+‡ `glm-5.4` / `deepseek-v4.1-flash-1214` 未做独立长上下文实测；输入/输出取自上游目录。
+`glm-5.4` 架构为 `GlmLoopForConditionalGeneration`（`glm_loop`）、权重为 `MXFP8 E4M3`；
+`deepseek-v4.1-flash-1214` 架构为 `DeepseekV41ForCausalLM`，`config.json` 为 FP8 量化 +
+FP4 experts；权重规模来自 ModelScope 模型卡 / `config.json`（2027-01-02 核对）。
 
 补充说明：
 
@@ -271,6 +274,9 @@ claude
 - 2026-12-27 上游目录新增 `glm-5.4`：`model_mode: ultimate`、支持图片、1,048,576 上下文、
   65,536 输出、计价倍率 `0.8x`；已列入上表（输入/输出为目录口径，未做独立长上下文实测），
   静态快照已包含。
+- 2027-01-02 上游目录新增 `deepseek-v4.1-flash-1214`：`model_mode: ultimate`、支持图片、
+  1,048,576 上下文、65,536 输出、计价倍率 `0.18x`（错峰 `0.09x`）；已列入上表，
+  静态快照已包含。
 
 列表优先使用 `/v1/model/builtin` 的实时结果，并缓存到
 `~/.config/opencode/opencode-codearts/models.json`，供下次启动使用。
@@ -285,7 +291,7 @@ claude
 - 写入 `models.json` 快照；
 - 出现在 `npm run print-provider` 生成的 provider 配置里。
 
-静态冷启动目录 `src/builtin-models.ts` 也是同一份完整快照（10 个模型，2026-12-27）。
+静态冷启动目录 `src/builtin-models.ts` 也是同一份完整快照（11 个模型，2027-01-02）。
 
 **视觉回落**：文本模型收到新图片时自动转发到 `CODEARTS_VISION_MODEL`（默认
 `glm-5.3-flash`）；历史图片会被替换为文本占位符，避免后续文本轮次报错。
@@ -563,7 +569,7 @@ CLI 26.12.8.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM
 | `ENCRYPT_REPLAY_DETECTED` | 同一 `keyId` + 同一密文被重复发送；每次请求必须生成新 iv/timestamp |
 | `400 codearts_context_limit` | 提示词超过模型上下文，缩短后重试 |
 | 端口 17228 被占用 | 若占用者也是本代理会直接复用；否则用 `CODEARTS_PROXY_PORT` 换端口 |
-| 模型列表为空 | 先 `curl 127.0.0.1:17228/models`；无实时列表时用静态 10 个模型兜底 |
+| 模型列表为空 | 先 `curl 127.0.0.1:17228/models`；无实时列表时用静态 11 个模型兜底 |
 | 想看详细日志 | `export CODEARTS_LOG_LEVEL=debug`，然后重启代理/opencode |
 
 ## 说明与限制
@@ -584,6 +590,11 @@ CLI 26.12.8.5 对 `/api/v2/chat/completions` 使用 P-256 密钥交换 + SM4-GCM
 
 ## 版本记录
 
+- **1.3.8**：2027-01-02 同步上游 `/v1/model/builtin` 最新目录（11 个模型）：新增
+  `deepseek-v4.1-flash-1214`（`model_mode: ultimate`、支持图片、1,048,576 上下文、
+  65,536 输出、计价倍率 `0.18x`，错峰 `0.09x`）；补齐 `deepseek-v4.1-flash-1017`
+  与 `speed` 的 `time_slots.windows` / `full_day` 字段；静态快照与文档同步为 11 个模型。
+  CodeArts CLI 仍为 `26.12.8.5`，无需升级。测试 159 项 / 20 文件。
 - **1.3.7**：2027-01-01 修复上游 HTTP 200 业务错误被当作成功响应透传的问题：识别
   CodeArts 在 JSON/SSE 中返回的 `{text,error_code,error_msg}`；`ModelArts.81001` 的
   `Prompt length exceeds` 归一为 `400 prompt_too_long`（流式返回 OpenAI `error` 事件，
@@ -667,6 +678,9 @@ Anthropic (`/anthropic/v1/messages`) APIs on `127.0.0.1:17228` (override with
 and pins `NO_PROXY=*` when a proxy environment is present.
 
 `GET /usage` now includes `remaining` and `display_remaining` for each credit bucket.
+1.3.8 syncs the live 11-model catalogue, adding `deepseek-v4.1-flash-1214` (`model_mode:
+ultimate`, image input, 1,048,576 context, 65,536 output, 0.18x / 0.09x) plus the
+`time_slots.windows` / `full_day` fields; CodeArts CLI remains 26.12.8.5.
 1.3.7 normalizes HTTP 200 CodeArts business errors (including SSE `error_code`/`error_msg`)
 instead of passing them through as success: `ModelArts.81001` prompt-length failures become
 `400 prompt_too_long` so clients can retry compaction, and non-stream requests that receive

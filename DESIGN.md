@@ -292,7 +292,7 @@ CodeArts 每个账号最多 3 个并发会话，第 4 个返回 400 `TM.00001041
 
 ## 八、模型目录与用量
 
-- `src/builtin-models.ts` 为 2026-12-27 的上游 `/v1/model/builtin` 10 模型静态快照，
+- `src/builtin-models.ts` 为 2027-01-02 的上游 `/v1/model/builtin` 11 模型静态快照，
   包含 `credit`、`time_slots`、`model_mode` 等全部原始字段；实时列表优先于静态快照。
 - 实时来源：`GET /v1/model/builtin`（签名 GET，额外头 `Agent-Type: PromptCenter`、
   `X-Language: zh-cn`）。
@@ -441,7 +441,7 @@ scripts/
 
 真实环境冒烟（单测之外）：
 
-- `GET /v1/model/builtin` → 200，10 个模型；
+- `GET /v1/model/builtin` → 200，11 个模型；
 - `GET /models/GLM-5.2` → 含 `model_desc`、`model_category`、`credit`、`time_slots`、
   `upstream` 等全部字段；
 - OpenAI chat（`stream:false` / `stream:true`）→ 200，SSE 正常；

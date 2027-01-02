@@ -14,7 +14,7 @@
 - **所有请求直连华为云**，不使用系统代理或第三方转发。
 - opencode 自己的后台 service 与本代理是两件事：可以独立停用 opencode daemon，同时保留本代理的 systemd 服务。
 
-当前版本：`1.3.7`。最近一次发布：`v1.3.7`。
+当前版本：`1.3.8`。最近一次发布：`v1.3.8`。
 
 ## 2. 技术栈与硬约束
 
@@ -48,7 +48,7 @@
 | `src/web-console.ts` | `/dashboard` 页面、控制台 API、CSRF/Host 校验 |
 | `src/settings.ts` | 控制台运行设置（settings.json 0600）与有效值合并 |
 | `src/config.ts` | 端点、端口、模型目录接口、默认参数、日志 |
-| `src/builtin-models.ts` | 10 个内置模型的完整静态快照（2026-12-27，含 `model_mode`） |
+| `src/builtin-models.ts` | 11 个内置模型的完整静态快照（2027-01-02，含 `model_mode`） |
 | `src/models.ts` | 实时模型、快照、旧快照补全、用户模型合并 |
 | `src/vision-routing.ts` | 文本模型遇新图片的视觉回落 |
 | `src/http.ts` / `src/network-error.ts` | 直连 fetch、DNS/连接/超时/TLS 错误提示 |
@@ -214,7 +214,7 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
 
 ## 10. 模型目录
 
-- 内置 10 个模型，保留全部上游字段，包括 `model_desc`、`model_category`、`model_sku`、`provider`、`channel_source`、`credit`、`time_slots`、`intervals` 等。
+- 内置 11 个模型，保留全部上游字段，包括 `model_desc`、`model_category`、`model_sku`、`provider`、`channel_source`、`credit`、`time_slots`、`intervals` 等。
 - 优先实时 `/v1/model/builtin`，失败时使用静态目录和快照。
 - 实时请求必须带签名头 `Agent-Type: PromptCenter` 和 `X-Language: zh-cn`，否则上游返回
   `TM.00001001 请求头Agent-Type为空`（26.11.21 起实测）。
@@ -283,7 +283,11 @@ openpangu 等模型可能把最终回答只写进 `reasoning_content`，`content
   `PLUGIN_VERSION` 在进程启动时读取 `package.json`，不会热更新；只用 `npm run build`
   而不重启，页面仍会显示旧版本。
 - 重发同一版本只在用户明确要求时进行；不要擅自 force push 或移动 tag。
-- 当前 `v1.3.7`：修复上游 HTTP 200 业务错误被当作成功响应透传的问题；识别
+- 当前 `v1.3.8`：同步实时模型目录至 11 个模型，新增 `deepseek-v4.1-flash-1214`
+  （`model_mode: ultimate`、支持图片、1,048,576 上下文、65,536 输出、`0.18x` / 错峰
+  `0.09x`）；补齐 `deepseek-v4.1-flash-1017` 与 `speed` 的 `time_slots.windows` /
+  `full_day` 字段。CodeArts CLI 仍为 `26.12.8.5`，无需升级。测试 159 项 / 20 文件。
+- `v1.3.7`：修复上游 HTTP 200 业务错误被当作成功响应透传的问题；识别
   JSON/SSE 中的 `{text,error_code,error_msg}`，`ModelArts.81001` prompt 超长归一为
   `400 prompt_too_long`（ZCode 可据此触发压缩重试）；非流式请求收到 SSE 时转换为
   Chat Completions JSON，无法解析返回 502 `codearts_invalid_response`。测试 159 项 / 20 文件。

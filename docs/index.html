@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>opencode-codearts · 多账号本地 CodeArts 代理</title>
-<meta name="description" content="把华为云码道 CodeArts 的 10 个模型接入 opencode、ZCode、Claude Code：多账号网页控制台、热备分流、一键签到、SM4-GCM 可选加密。">
+<meta name="description" content="把华为云码道 CodeArts 的 11 个模型接入 opencode、ZCode、Claude Code：多账号网页控制台、热备分流、一键签到、SM4-GCM 可选加密。">
 <style>
   :root {
     --bg:#070b12; --panel:rgba(255,255,255,.035); --panel-strong:rgba(255,255,255,.055);
@@ -98,7 +98,7 @@
 
 <header><div class="inner">
   <div class="chips">
-    <span class="chip hot">v1.3.7</span>
+    <span class="chip hot">v1.3.8</span>
     <span class="chip">TypeScript</span>
     <span class="chip">Node 20+</span>
     <span class="chip">OpenAI + Anthropic</span>
@@ -106,12 +106,12 @@
   </div>
   <h1>CodeArts 模型<br>本地网关</h1>
   <div class="tagline">多账号、热备分流、一键签到，一个本地端口接进 opencode / ZCode / Claude Code</div>
-  <p class="lede">把华为云码道 CodeArts 的 <b>10 个模型</b>接到本地 <code>127.0.0.1:17228</code>。
+  <p class="lede">把华为云码道 CodeArts 的 <b>11 个模型</b>接到本地 <code>127.0.0.1:17228</code>。
     网页控制台统一管理 <b>OAuth 与 AK/SK 账号</b>，单账号满额自动分流，凭据失效自动换号；
     同时提供 <b>OpenAI</b> 与 <b>Anthropic</b> 两套兼容接口。</p>
   <div class="cta">
     <a class="btn primary" href="https://github.com/wenyinos/opencode-codearts">GitHub 仓库 · wenyinos/opencode-codearts</a>
-    <a class="btn" href="https://github.com/wenyinos/opencode-codearts/releases/tag/v1.3.7">v1.3.7 Release</a>
+    <a class="btn" href="https://github.com/wenyinos/opencode-codearts/releases/tag/v1.3.8">v1.3.8 Release</a>
     <a class="btn" href="http://127.0.0.1:17228/dashboard"><code>http://127.0.0.1:17228/dashboard</code></a>
   </div>
 </div></header>
@@ -151,6 +151,7 @@
       <tr><td class="m">glm-5.3-flash</td><td class="m">glm-5.3-flash</td><td class="num">~1,048,576</td><td class="num">131,072*</td><td>FP8 · 支持图片</td></tr>
       <tr><td class="m">glm-5.2-sft-harmony</td><td class="m">glm-5.2-harmony</td><td class="num">196,608</td><td class="num">131,072*</td><td>华为内部增训</td></tr>
       <tr><td class="m">deepseek-v4.1-flash-1017</td><td class="m">deepseek-v4.1-flash-1017</td><td class="num">1,048,576</td><td class="num">131,072*</td><td>FP8+INT8+FP4 · 支持图片</td></tr>
+      <tr><td class="m">deepseek-v4.1-flash-1214</td><td class="m">deepseek-v4.1-flash-1214</td><td class="num">1,048,576</td><td class="num">65,536</td><td>FP8+FP4 · 支持图片 · 0.18x</td></tr>
       <tr><td class="m">kimi-k3</td><td class="m">kimi-k3</td><td class="num">1,048,576</td><td class="num">131,072*</td><td>MXFP4 · 支持图片</td></tr>
       <tr><td class="m">kimi-k3.1-pro</td><td class="m">kimi-k3.1-pro</td><td class="num">1,048,576</td><td class="num">131,072*</td><td>MXFP4 · 支持图片</td></tr>
       <tr><td class="m">speed（智速模式）</td><td class="m">deepseek-v4.1-flash-1017</td><td class="num">1,048,576</td><td class="num">131,072*</td><td>路由别名</td></tr>
@@ -213,7 +214,7 @@ ssh -N -L 27228:127.0.0.1:17228 user@server</pre></div>
 
 <div class="inner"><div class="footer">
   <div>wenyinos/opencode-codearts · MIT · 159 tests / 20 files</div>
-  <div><a href="https://github.com/wenyinos/opencode-codearts">GitHub</a> · <a href="https://github.com/wenyinos/opencode-codearts/releases/tag/v1.3.7">v1.3.7</a></div>
+  <div><a href="https://github.com/wenyinos/opencode-codearts">GitHub</a> · <a href="https://github.com/wenyinos/opencode-codearts/releases/tag/v1.3.8">v1.3.8</a></div>
 </div></div>
 </div>
 </body>
